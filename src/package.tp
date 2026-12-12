@@ -66,14 +66,19 @@ pub fn load_manifest(root: String): Result<Manifest, String> {
     let text: String = unwrap_or(loaded, "");
 
     let parsed: Result<Toml, String> = toml.parse(text);
-    if (is_err(parsed)) {
-        return Result<Manifest, String>.Err("cannot parse package.toml");
+    let document: Toml = toml.empty();
+    match (parsed) {
+        Result.Ok(value) => {
+            document = value;
+        }
+        Result.Err(reason) => {
+            return Result<Manifest, String>.Err("cannot parse package.toml");
+        }
     }
-    let document: Toml = unwrap_or(parsed, toml.empty());
 
-    let name: String = toml.get(document, "package.name");
-    let version: String = toml.get(document, "package.version");
-    let entry: String = toml.get(document, "package.entry");
+    let name: String = toml.get(&document, "package.name");
+    let version: String = toml.get(&document, "package.version");
+    let entry: String = toml.get(&document, "package.entry");
     if (name.len() == 0) {
         toml.free(document);
         return Result<Manifest, String>.Err("package.toml has no [package] name");
@@ -85,7 +90,7 @@ pub fn load_manifest(root: String): Result<Manifest, String> {
 
     // 依赖名 = `dependencies.` 后面、下一个点之前的那一段。
     let prefix: String = dependency_prefix();
-    let all_keys: Vec<String> = toml.keys_with_prefix(document, prefix);
+    let all_keys: Vec<String> = toml.keys_with_prefix(&document, prefix);
     let names: Vec<String> = vec.new();
     let paths: Vec<String> = vec.new();
     let git_urls: Vec<String> = vec.new();
@@ -102,14 +107,14 @@ pub fn load_manifest(root: String): Result<Manifest, String> {
         } else {
             dependency_name = rest.slice(0, dot);
         }
-        if (dependency_name.len() > 0 && !contains(names, dependency_name)) {
+        if (dependency_name.len() > 0 && !contains(&names, dependency_name)) {
             names.push(dependency_name);
             paths.push(
-                toml.get(document, join_key(prefix, dependency_name, ".path")));
+                toml.get(&document, join_key(prefix, dependency_name, ".path")));
             git_urls.push(
-                toml.get(document, join_key(prefix, dependency_name, ".git")));
+                toml.get(&document, join_key(prefix, dependency_name, ".git")));
             revisions.push(
-                toml.get(document, join_key(prefix, dependency_name, ".rev")));
+                toml.get(&document, join_key(prefix, dependency_name, ".rev")));
         }
         index = index + 1;
     }
@@ -118,7 +123,7 @@ pub fn load_manifest(root: String): Result<Manifest, String> {
     // 模块别名：`[modules] name = "path"`，在 TOML 里键是 `modules.<name>`。
     // 路径原样保留，由调用方决定相对包根还是绝对路径。
     let module_prefix: String = "modules.";
-    let module_keys: Vec<String> = toml.keys_with_prefix(document, module_prefix);
+    let module_keys: Vec<String> = toml.keys_with_prefix(&document, module_prefix);
     let module_names: Vec<String> = vec.new();
     let module_paths: Vec<String> = vec.new();
     let module_index: uint = 0;
@@ -127,7 +132,7 @@ pub fn load_manifest(root: String): Result<Manifest, String> {
         let module_name: String = key.slice(module_prefix.len(), key.len());
         if (module_name.len() > 0) {
             module_names.push(module_name);
-            module_paths.push(toml.get(document, key));
+            module_paths.push(toml.get(&document, key));
         }
         module_index = module_index + 1;
     }
@@ -210,7 +215,7 @@ pub fn find_byte(text: String, byte: u8): i64 {
 }
 
 // 字符串数组里有没有这个值。
-pub fn contains(values: Vec<String>, value: String): bool {
+pub fn contains(values: &Vec<String>, value: String): bool {
     let index: uint = 0;
     while (index < values.len()) {
         if (values.get(index) == value) {

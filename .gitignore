@@ -4,3 +4,4 @@ build/
 
 # 测试的临时工作目录
 tests/.work/
+.workbuddy/

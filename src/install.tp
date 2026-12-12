@@ -42,7 +42,6 @@ fn run_git(arguments: Vec<String>, working_dir: String, action: String): GitResu
     if (working_dir.len() > 0) {
         command = proc.current_dir(command, working_dir);
     }
-    vec.free(arguments);
 
     let result: Result<Output, String> = proc.output(command);
     match (result) {
@@ -73,7 +72,6 @@ fn run_git_inherit(arguments: Vec<String>,
     if (working_dir.len() > 0) {
         command = proc.current_dir(command, working_dir);
     }
-    vec.free(arguments);
 
     let result: Result<i32, String> = proc.status_inherit(command);
     match (result) {
@@ -126,7 +124,7 @@ fn install_git(name: String, url: String, revision: String,
     }
 
     if (update_existing) {
-        print("安装 git 依赖 %s: fetch\n", name);
+        print("安装 git 依赖 {}: fetch\n", name);
         let set_url: Vec<String> = vec.new<String>();
         set_url.push("-C");
         set_url.push(destination);
@@ -152,7 +150,7 @@ fn install_git(name: String, url: String, revision: String,
             return step;
         }
     } else {
-        print("安装 git 依赖 %s: clone %s\n", name, url);
+        print("安装 git 依赖 {}: clone {}\n", name, url);
         let clone: Vec<String> = vec.new<String>();
         clone.push("clone");
         clone.push("--progress");
@@ -182,7 +180,7 @@ fn install_git(name: String, url: String, revision: String,
         }
     }
 
-    print("安装 git 依赖 %s: checkout %s\n", name, target);
+    print("安装 git 依赖 {}: checkout {}\n", name, target);
     let checkout: Vec<String> = vec.new<String>();
     checkout.push("-C");
     checkout.push(destination);
@@ -205,7 +203,7 @@ fn install_git(name: String, url: String, revision: String,
         return step;
     }
     let commit: String = trim_line(step.stdout);
-    print("已安装 git 依赖 %s (%s)\n", name, commit);
+    print("已安装 git 依赖 {} ({})\n", name, commit);
     return GitResult { error: "", stdout: commit };
 }
 
@@ -236,19 +234,17 @@ fn collect(root: String, packages: String): Collected {
         head = head + 1;
 
         let loaded: Result<Manifest, String> = package.load_manifest(consumer);
-        if (is_err(loaded)) {
-            let reason: String = match (loaded) {
-                Result.Ok(value) => "",
-                Result.Err(message) => message,
-            };
-            error = "cannot load dependency package at " + consumer + ": " + reason;
-            continue;
+        let manifest: Manifest = package.blank_manifest();
+        match (loaded) {
+            Result.Ok(value) => {
+                manifest = value;
+            }
+            Result.Err(reason) => {
+                error = "cannot load dependency package at " + consumer + ": " + reason;
+                continue;
+            }
         }
-        let manifest: Manifest = match (loaded) {
-            Result.Ok(value) => value,
-            Result.Err(reason) => package.blank_manifest(),
-        };
-        let dependencies: Vec<Dependency> = manifest.dependencies;
+        let dependencies: &Vec<Dependency> = &manifest.dependencies;
 
         let index: uint = 0;
         while (index < dependencies.len() && error.len() == 0) {
@@ -267,7 +263,7 @@ fn collect(root: String, packages: String): Collected {
                     "' must specify path or git";
                 continue;
             }
-            if (package.contains(names, dependency.name)) {
+            if (package.contains(&names, dependency.name)) {
                 continue;
             }
 
@@ -325,27 +321,27 @@ pub fn free_collected(collected: Collected): i32 {
 // 按字节复制一个文件，不经过文本解码（依赖里可能有图片、`.a` 之类）。
 fn copy_file(source: String, destination: String): i32 {
     let input: File = fs.open(source, "rb");
-    if (!fs.is_open(input)) {
+    if (!input.is_open()) {
         return -1;
     }
     let output: File = fs.open(destination, "wb");
-    if (!fs.is_open(output)) {
-        fs.close(input);
+    if (!output.is_open()) {
+        input.close();
         return -1;
     }
     let running: bool = true;
     let result: i32 = 0;
     while (running) {
-        let chunk: String = fs.read(input, 65536);
+        let chunk: String = input.read(65536);
         if (chunk.len() == 0) {
             running = false;
-        } else if (fs.write(output, chunk) < 0) {
+        } else if (output.write(chunk) < 0) {
             result = -1;
             running = false;
         }
     }
-    fs.close(input);
-    fs.close(output);
+    input.close();
+    output.close();
     return result;
 }
 
@@ -357,13 +353,15 @@ fn copy_tree(source: String, destination: String): i32 {
         return -1;
     }
     let listing: Result<Vec<String>, String> = fs.read_dir(source);
-    if (!listing.is_ok()) {
-        return -1;
+    let entries: Vec<String> = vec.new<String>();
+    match (listing) {
+        Result.Ok(value) => {
+            entries = value;
+        }
+        Result.Err(reason) => {
+            return -1;
+        }
     }
-    let entries: Vec<String> = match (listing) {
-        Result.Ok(value) => value,
-        Result.Err(reason) => vec.new<String>(),
-    };
     let result: i32 = 0;
     for (let i: i64 = 0; i < entries.len() as i64; i = i + 1) {
         let name: String = entries.get(i as uint);
@@ -391,8 +389,8 @@ fn copy_source(packages: String, target: String): String {
 }
 
 // 写锁文件。Git source 包含实际检出的 commit。
-fn write_lock(root: String, names: Vec<String>, versions: Vec<String>,
-              sources: Vec<String>): i64 {
+fn write_lock(root: String, names: &Vec<String>, versions: &Vec<String>,
+              sources: &Vec<String>): i64 {
     let text: String = "# 自动生成，请勿手工修改\nversion = 1\n\n";
     let index: uint = 0;
     while (index < names.len()) {
@@ -415,14 +413,13 @@ pub fn install(root: String): Result<i32, String> {
     let collected_error: String = collected.error;
     if (collected_error.len() > 0) {
         let message: String = collected_error;
-        free_collected(collected);
         return Result<i32, String>.Err(message);
     }
-    let names: Vec<String> = collected.names;
-    let targets: Vec<String> = collected.targets;
-    let git_urls: Vec<String> = collected.git_urls;
-    let versions: Vec<String> = collected.versions;
-    let sources: Vec<String> = collected.sources;
+    let names: &Vec<String> = &collected.names;
+    let targets: &Vec<String> = &collected.targets;
+    let git_urls: &Vec<String> = &collected.git_urls;
+    let versions: &Vec<String> = &collected.versions;
+    let sources: &Vec<String> = &collected.sources;
 
     let index: uint = 0;
     while (index < names.len()) {
@@ -431,25 +428,23 @@ pub fn install(root: String): Result<i32, String> {
             let name: String = names.get(index);
             let target: String = targets.get(index);
             let link: String = package.join_path(packages, name);
-            print("安装 path 依赖 %s: link %s\n", name, target);
+            print("安装 path 依赖 {}: link {}\n", name, target);
             fs.remove_entry(link);
             if (fs.symlink(target, link) != 0) {
                 // Windows 上普通用户建不了符号链接；path 依赖退回复制，
                 // 语义上仍是「把依赖装进 packages/」，只是不再跟随上游修改。
                 if (copy_tree(copy_source(packages, target), link) != 0) {
-                    free_collected(collected);
                     return Result<i32, String>.Err(
                         "cannot link or copy path dependency '" + name + "'");
                 }
                 print("（无法创建符号链接，已复制目录）\n");
             }
-            print("已安装 path 依赖 %s\n", name);
+            print("已安装 path 依赖 {}\n", name);
         }
         index = index + 1;
     }
 
     let written: i64 = write_lock(root, names, versions, sources);
-    free_collected(collected);
     if (written < 0) {
         return Result<i32, String>.Err("cannot write package.lock.toml");
     }

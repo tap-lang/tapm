@@ -30,7 +30,7 @@ pub fn case(): Case {
 }
 
 // 跑一个命令并捕获输出。program 按 PATH 查找。
-pub fn run(c: Case, program: String, args: Vec<String>, dir: String): Case {
+pub fn run(c: Case, program: String, args: &Vec<String>, dir: String): Case {
     let command: Command = proc.new(program);
     for (let i: i64 = 0; i < args.len() as i64; i = i + 1) {
         command = proc.arg(command, args.get(i as uint));
@@ -47,7 +47,7 @@ pub fn run(c: Case, program: String, args: Vec<String>, dir: String): Case {
         Result.Err(reason) => {
             c.status = -1;
             c.failures = c.failures + 1;
-            print("    FAIL: 启动失败: %s\n", reason);
+            print("    FAIL: 启动失败: {}\n", reason);
         }
     }
     return c;
@@ -60,8 +60,8 @@ pub fn combined(c: Case): String {
 
 pub fn expect_exit(c: Case, expected: i32): Case {
     if (c.status != expected) {
-        print("    FAIL: 退出码应为 %d，实际 %d\n", expected, c.status);
-        print("    输出:\n%s\n", combined(c));
+        print("    FAIL: 退出码应为 {}，实际 {}\n", expected, c.status);
+        print("    输出:\n{}\n", combined(c));
         c.failures = c.failures + 1;
     }
     return c;
@@ -69,8 +69,8 @@ pub fn expect_exit(c: Case, expected: i32): Case {
 
 pub fn expect_contains(c: Case, text: String, needle: String): Case {
     if (!text.contains(needle)) {
-        print("    FAIL: 输出里找不到「%s」\n", needle);
-        print("    输出:\n%s\n", text);
+        print("    FAIL: 输出里找不到「{}」\n", needle);
+        print("    输出:\n{}\n", text);
         c.failures = c.failures + 1;
     }
     return c;
@@ -78,7 +78,7 @@ pub fn expect_contains(c: Case, text: String, needle: String): Case {
 
 pub fn expect_not_contains(c: Case, text: String, needle: String): Case {
     if (text.contains(needle)) {
-        print("    FAIL: 输出里不该出现「%s」\n", needle);
+        print("    FAIL: 输出里不该出现「{}」\n", needle);
         c.failures = c.failures + 1;
     }
     return c;
@@ -86,7 +86,7 @@ pub fn expect_not_contains(c: Case, text: String, needle: String): Case {
 
 pub fn expect_file(c: Case, path: String): Case {
     if (!fs.exists(path)) {
-        print("    FAIL: 缺少文件：%s\n", path);
+        print("    FAIL: 缺少文件：{}\n", path);
         c.failures = c.failures + 1;
     }
     return c;
@@ -94,7 +94,7 @@ pub fn expect_file(c: Case, path: String): Case {
 
 pub fn expect_no_file(c: Case, path: String): Case {
     if (fs.exists(path)) {
-        print("    FAIL: 不该存在：%s\n", path);
+        print("    FAIL: 不该存在：{}\n", path);
         c.failures = c.failures + 1;
     }
     return c;
@@ -102,7 +102,7 @@ pub fn expect_no_file(c: Case, path: String): Case {
 
 pub fn expect_dir(c: Case, path: String): Case {
     if (!fs.is_dir(path)) {
-        print("    FAIL: 缺少目录：%s\n", path);
+        print("    FAIL: 缺少目录：{}\n", path);
         c.failures = c.failures + 1;
     }
     return c;
@@ -112,7 +112,7 @@ pub fn expect_dir(c: Case, path: String): Case {
 pub fn read(c: Case, path: String): String {
     let result: Result<String, String> = fs.read_text(path);
     if (!result.is_ok()) {
-        print("    FAIL: 读不到 %s\n", path);
+        print("    FAIL: 读不到 {}\n", path);
         c.failures = c.failures + 1;
         return "";
     }

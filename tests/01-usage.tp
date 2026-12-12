@@ -8,7 +8,7 @@ import std.env as env;
 fn main(): i32 {
     let c: Case = lib.case();
     let args: Vec<String> = vec.new<String>();
-    c = lib.run(c, env.var("TAPM"), args, ".");
+    c = lib.run(c, env.var("TAPM"), &args, ".");
     c = lib.expect_exit(c, 1);
     c = lib.expect_contains(c, c.stdout, "用法: tapm <命令>");
     c = lib.expect_contains(c, c.stdout, "new <名字>");

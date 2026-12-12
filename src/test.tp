@@ -36,16 +36,14 @@ fn remove_tree(path: String): i32 {
         return fs.remove_entry(path);
     }
     let listing: Result<Vec<String>, String> = fs.read_dir(path);
-    if (listing.is_ok()) {
-        let entries: Vec<String> = match (listing) {
-            Result.Ok(value) => value,
-            Result.Err(reason) => vec.new<String>(),
-        };
-        for (let i: i64 = 0; i < entries.len() as i64; i = i + 1) {
-            remove_tree(path + "/" + entries.get(i as uint));
-        }
-        vec.free(entries);
+    let entries: Vec<String> = match (listing) {
+        Result.Ok(value) => value,
+        Result.Err(reason) => vec.new<String>(),
+    };
+    for (let i: i64 = 0; i < entries.len() as i64; i = i + 1) {
+        remove_tree(path + "/" + entries.get(i as uint));
     }
+    vec.free(entries);
     // Git for Windows 把 .git/objects 里的文件设成只读，属性没清掉就删不动。
     fs.make_writable(path);
     return fs.remove_entry(path);
@@ -91,13 +89,15 @@ fn module_separator(): String {
 // 读不到目录就返回空表，由调用方报错。
 fn collect_cases(base: String): Vec<String> {
     let listing: Result<Vec<String>, String> = fs.read_dir(base + "/tests");
-    if (!listing.is_ok()) {
-        return vec.new<String>();
+    let entries: Vec<String> = vec.new<String>();
+    match (listing) {
+        Result.Ok(value) => {
+            entries = value;
+        }
+        Result.Err(reason) => {
+            return vec.new<String>();
+        }
     }
-    let entries: Vec<String> = match (listing) {
-        Result.Ok(value) => value,
-        Result.Err(reason) => vec.new<String>(),
-    };
 
     let cases: Vec<String> = vec.new<String>();
     for (let i: i64 = 0; i < entries.len() as i64; i = i + 1) {
@@ -181,7 +181,7 @@ pub fn run(root: String): i32 {
     if (cases.len() == 0) {
         // 包根是靠向上找 package.toml 定的，所以走到这里说明包根有 manifest
         // 但 tests/ 下没有用例 —— 把找的是哪个目录打出来，方便排查。
-        print("tapm test: %s/tests 里没有用例\n", root);
+        print("tapm test: {}/tests 里没有用例\n", root);
         return 2;
     }
 
@@ -208,21 +208,21 @@ pub fn run(root: String): i32 {
         match (result) {
             Result.Ok(value) => {
                 if (value.status == 0) {
-                    print("PASS %s\n", case_path);
+                    print("PASS {}\n", case_path);
                     passed = passed + 1;
                 } else {
-                    print("FAIL %s\n", case_path);
+                    print("FAIL {}\n", case_path);
                     // 用例的断言信息走 stdout（lib.tp 用 print），
                     // 编译错误走 stderr，两路都摊开。
-                    print("%s", value.stdout);
-                    print("%s", value.stderr);
+                    print("{}", value.stdout);
+                    print("{}", value.stderr);
                     failed = failed + 1;
                     failed_names.push(case_path);
                 }
             }
             Result.Err(reason) => {
-                print("FAIL %s\n", case_path);
-                print("  启动失败: %s\n", reason);
+                print("FAIL {}\n", case_path);
+                print("  启动失败: {}\n", reason);
                 failed = failed + 1;
                 failed_names.push(case_path);
             }
@@ -231,11 +231,11 @@ pub fn run(root: String): i32 {
 
     remove_tree(work_dir);
 
-    print("\n%d passed, %d failed\n", passed, failed);
+    print("\n{} passed, {} failed\n", passed, failed);
     if (failed > 0) {
         print("失败的用例:");
         for (let i: i64 = 0; i < failed_names.len() as i64; i = i + 1) {
-            print(" %s", failed_names.get(i as uint));
+            print(" {}", failed_names.get(i as uint));
         }
         print("\n");
         return 1;
