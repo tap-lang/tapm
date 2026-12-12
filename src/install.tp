@@ -25,14 +25,22 @@ fn link_target(root: String, consumer: String, path: String): String {
     return package.join_path(consumer, path);
 }
 
+// 一次 git 调用的结果：error 非空表示失败，stdout 在成功时可用。
 struct GitResult {
     error: String,
     stdout: String,
 }
 
-fn git_failed(result: GitResult): bool {
-    let message: String = result.error;
-    return message.len() > 0;
+// 成功的 git 调用。tap 还不支持 `Type.method()` 这种无接收者调用，
+// 所以构造函数留在模块级。
+fn git_ok(stdout: String): GitResult {
+    return GitResult { error: "", stdout: stdout };
+}
+
+impl GitResult {
+    fn failed(&self): bool {
+        return self.error.len() > 0;
+    }
 }
 
 // 不经过 shell，URL、revision 和路径都作为独立 argv 传给 git。
@@ -56,7 +64,7 @@ fn run_git(arguments: Vec<String>, working_dir: String, action: String): GitResu
                     stdout: value.stdout,
                 };
             }
-            return GitResult { error: "", stdout: value.stdout };
+            return git_ok(value.stdout);
         }
         Result.Err(reason) => {
             return GitResult { error: action + " failed: " + reason, stdout: "" };
@@ -79,7 +87,7 @@ fn run_git_inherit(arguments: Vec<String>,
             if (code != 0) {
                 return GitResult { error: action + " failed", stdout: "" };
             }
-            return GitResult { error: "", stdout: "" };
+            return git_ok("");
         }
         Result.Err(reason) => {
             return GitResult { error: action + " failed: " + reason, stdout: "" };
@@ -108,7 +116,7 @@ fn resolved_git_url(url: String, consumer: String): String {
 // clone 或更新一个 Git 依赖，成功时 stdout 是最终检出的 commit。
 fn install_git(name: String, url: String, revision: String,
                destination: String, consumer: String): GitResult {
-    let step: GitResult = GitResult { error: "", stdout: "" };
+    let step: GitResult = git_ok("");
     let effective_url: String = resolved_git_url(url, consumer);
     let update_existing: bool = false;
 
@@ -133,7 +141,7 @@ fn install_git(name: String, url: String, revision: String,
         set_url.push("origin");
         set_url.push(effective_url);
         step = run_git(set_url, consumer, "git remote set-url");
-        if (git_failed(step)) {
+        if (step.failed()) {
             return step;
         }
 
@@ -146,7 +154,7 @@ fn install_git(name: String, url: String, revision: String,
         fetch.push("--tags");
         fetch.push("--prune");
         step = run_git_inherit(fetch, consumer, "git fetch");
-        if (git_failed(step)) {
+        if (step.failed()) {
             return step;
         }
     } else {
@@ -158,7 +166,7 @@ fn install_git(name: String, url: String, revision: String,
         clone.push(effective_url);
         clone.push(destination);
         step = run_git_inherit(clone, consumer, "git clone");
-        if (git_failed(step)) {
+        if (step.failed()) {
             return step;
         }
     }
@@ -173,7 +181,7 @@ fn install_git(name: String, url: String, revision: String,
         verify.push("--verify");
         verify.push("refs/remotes/origin/" + revision);
         let verified: GitResult = run_git(verify, consumer, "git rev-parse");
-        if (!git_failed(verified)) {
+        if (!verified.failed()) {
             target = "origin/" + revision;
         } else {
             target = revision;
@@ -189,7 +197,7 @@ fn install_git(name: String, url: String, revision: String,
     checkout.push("--detach");
     checkout.push(target);
     step = run_git(checkout, consumer, "git checkout");
-    if (git_failed(step)) {
+    if (step.failed()) {
         return step;
     }
 
@@ -199,15 +207,18 @@ fn install_git(name: String, url: String, revision: String,
     head.push("rev-parse");
     head.push("HEAD");
     step = run_git(head, consumer, "git rev-parse HEAD");
-    if (git_failed(step)) {
+    if (step.failed()) {
         return step;
     }
     let commit: String = trim_line(step.stdout);
     print("已安装 git 依赖 {} ({})\n", name, commit);
-    return GitResult { error: "", stdout: commit };
+    return git_ok(commit);
 }
 
 // 收集结果。git_urls 为空表示对应项是 path 依赖。
+//
+// 五张平行表按同一个下标对齐 —— tap 没有元组和 map，用一个结构体把它们绑在一起，
+// 免得每个调用点都抱着五个 Vec 走。
 pub struct Collected {
     names: Vec<String>,
     targets: Vec<String>,
@@ -217,19 +228,105 @@ pub struct Collected {
     error: String,
 }
 
+fn empty_collected(): Collected {
+    return Collected {
+        names: vec.new<String>(),
+        targets: vec.new<String>(),
+        git_urls: vec.new<String>(),
+        versions: vec.new<String>(),
+        sources: vec.new<String>(),
+        error: "",
+    };
+}
+
+impl Collected {
+    // 是否已经收过同名的依赖（平铺去重）。
+    fn has(&self, name: String): bool {
+        let index: uint = 0;
+        while (index < self.names.len()) {
+            if (self.names.get(index) == name) {
+                return true;
+            }
+            index = index + 1;
+        }
+        return false;
+    }
+
+    // 记一个 Git 依赖：target 是落盘目录，commit 是实际检出的版本。
+    fn push_git(&mut self, name: String, target: String,
+                url: String, commit: String) {
+        self.names.push(name);
+        self.targets.push(target);
+        self.git_urls.push(url);
+        self.versions.push("");
+        self.sources.push("git+" + url + "#" + commit);
+    }
+
+    // 记一个 path 依赖：target 是 packages/ 下那个链接指向的位置。
+    fn push_path(&mut self, name: String, target: String) {
+        self.names.push(name);
+        self.targets.push(target);
+        self.git_urls.push("");
+        self.versions.push("");
+        self.sources.push("path+" + target);
+    }
+
+    // 把 path 依赖接进 packages/。Git 依赖已经在收集阶段落盘，这里不看。
+    fn link_path_dependencies(&self, packages: String): Result<i32, String> {
+        let index: uint = 0;
+        while (index < self.names.len()) {
+            let git_url: String = self.git_urls.get(index);
+            if (git_url.len() == 0) {
+                let name: String = self.names.get(index);
+                let target: String = self.targets.get(index);
+                let link: String = package.join_path(packages, name);
+                print("安装 path 依赖 {}: link {}\n", name, target);
+                fs.remove_entry(link);
+                if (fs.symlink(target, link) != 0) {
+                    // Windows 上普通用户建不了符号链接；path 依赖退回复制，
+                    // 语义上仍是「把依赖装进 packages/」，只是不再跟随上游修改。
+                    if (copy_tree(copy_source(packages, target), link) != 0) {
+                        return Result<i32, String>.Err(
+                            "cannot link or copy path dependency '" + name + "'");
+                    }
+                    print("（无法创建符号链接，已复制目录）\n");
+                }
+                print("已安装 path 依赖 {}\n", name);
+            }
+            index = index + 1;
+        }
+        return Result<i32, String>.Ok(0);
+    }
+
+    // 写锁文件。Git source 包含实际检出的 commit。
+    fn write_lock(&self, root: String): i64 {
+        let text: String = "# 自动生成，请勿手工修改\nversion = 1\n\n";
+        let index: uint = 0;
+        while (index < self.names.len()) {
+            text = text + package.lock_entry(self.names.get(index),
+                self.versions.get(index), self.sources.get(index));
+            index = index + 1;
+        }
+        return fs.write_text(package.join_path(root, "package.lock.toml"), text);
+    }
+
+    pub fn free(self): i32 {
+        vec.free(self.sources);
+        vec.free(self.versions);
+        vec.free(self.git_urls);
+        vec.free(self.targets);
+        return vec.free(self.names);
+    }
+}
+
 // 收集全部依赖（含传递依赖），平铺去重。Git 包必须先落盘，才能继续读取其清单。
 fn collect(root: String, packages: String): Collected {
-    let names: Vec<String> = vec.new<String>();
-    let targets: Vec<String> = vec.new<String>();
-    let git_urls: Vec<String> = vec.new<String>();
-    let versions: Vec<String> = vec.new<String>();
-    let sources: Vec<String> = vec.new<String>();
+    let collected: Collected = empty_collected();
     let roots: Vec<String> = vec.new<String>();
-    let error: String = "";
-
     roots.push(root);
+
     let head: uint = 0;
-    while (head < roots.len() && error.len() == 0) {
+    while (head < roots.len() && collected.error.len() == 0) {
         let consumer: String = roots.get(head);
         head = head + 1;
 
@@ -240,82 +337,55 @@ fn collect(root: String, packages: String): Collected {
                 manifest = value;
             }
             Result.Err(reason) => {
-                error = "cannot load dependency package at " + consumer + ": " + reason;
+                collected.error =
+                    "cannot load dependency package at " + consumer + ": " + reason;
                 continue;
             }
         }
-        let dependencies: &Vec<Dependency> = &manifest.dependencies;
 
         let index: uint = 0;
-        while (index < dependencies.len() && error.len() == 0) {
-            let dependency: Dependency = dependencies.get(index);
+        while (index < manifest.dependencies.len() && collected.error.len() == 0) {
+            let dependency: Dependency = manifest.dependencies.get(index);
             index = index + 1;
 
-            let dependency_path: String = dependency.path;
-            let git_url: String = dependency.git;
-            if (dependency_path.len() > 0 && git_url.len() > 0) {
-                error = "dependency '" + dependency.name +
-                    "' cannot specify both path and git";
+            let problem: String = dependency.source_problem();
+            if (problem.len() > 0) {
+                collected.error = "dependency '" + dependency.name + "' " + problem;
                 continue;
             }
-            if (dependency_path.len() == 0 && git_url.len() == 0) {
-                error = "dependency '" + dependency.name +
-                    "' must specify path or git";
-                continue;
-            }
-            if (package.contains(&names, dependency.name)) {
+            if (collected.has(dependency.name)) {
                 continue;
             }
 
-            if (git_url.len() > 0) {
-                let destination: String = package.join_path(packages, dependency.name);
+            if (dependency.git.len() > 0) {
+                let destination: String =
+                    package.join_path(packages, dependency.name);
                 let installed: GitResult =
-                    install_git(dependency.name, git_url, dependency.rev,
+                    install_git(dependency.name, dependency.git, dependency.rev,
                                 destination, consumer);
-                if (git_failed(installed)) {
-                    error = "dependency '" + dependency.name + "': " + installed.error;
+                if (installed.failed()) {
+                    collected.error =
+                        "dependency '" + dependency.name + "': " + installed.error;
                     continue;
                 }
-                names.push(dependency.name);
-                targets.push(destination);
-                git_urls.push(git_url);
-                versions.push("");
-                sources.push("git+" + git_url + "#" + installed.stdout);
+                collected.push_git(dependency.name, destination,
+                                   dependency.git, installed.stdout);
                 roots.push(destination);
             } else {
                 let dependency_root: String =
-                    package.join_path(consumer, dependency_path);
+                    package.join_path(consumer, dependency.path);
                 let target: String =
-                    link_target(root, consumer, dependency_path);
-                names.push(dependency.name);
-                targets.push(target);
-                git_urls.push("");
-                versions.push("");
-                sources.push("path+" + target);
+                    link_target(root, consumer, dependency.path);
+                collected.push_path(dependency.name, target);
                 roots.push(dependency_root);
             }
         }
 
-        package.free_manifest(manifest);
+        manifest.free();
     }
 
     vec.free(roots);
-    return Collected {
-        names: names,
-        targets: targets,
-        git_urls: git_urls,
-        versions: versions,
-        sources: sources,
-        error: error,
-    };
-}
-
-pub fn free_collected(collected: Collected): i32 {
-    vec.free(collected.sources);
-    vec.free(collected.versions);
-    vec.free(collected.git_urls);
-    vec.free(collected.targets);
-    return vec.free(collected.names);
+    return collected;
 }
 
 // 按字节复制一个文件，不经过文本解码（依赖里可能有图片、`.a` 之类）。
@@ -388,20 +458,6 @@ fn copy_source(packages: String, target: String): String {
     return packages + "/" + target;
 }
 
-// 写锁文件。Git source 包含实际检出的 commit。
-fn write_lock(root: String, names: &Vec<String>, versions: &Vec<String>,
-              sources: &Vec<String>): i64 {
-    let text: String = "# 自动生成，请勿手工修改\nversion = 1\n\n";
-    let index: uint = 0;
-    while (index < names.len()) {
-        text = text + "[[package]]\nname = \"" + names.get(index) +
-            "\"\nversion = \"" + versions.get(index) +
-            "\"\nsource = \"" + sources.get(index) + "\"\n\n";
-        index = index + 1;
-    }
-    return fs.write_text(package.join_path(root, "package.lock.toml"), text);
-}
-
 // 装依赖：读清单 → 展开（含传递）→ 安装到 packages/ → 写锁文件。
 pub fn install(root: String): Result<i32, String> {
     let packages: String = package.join_path(root, "packages");
@@ -410,41 +466,23 @@ pub fn install(root: String): Result<i32, String> {
     }
 
     let collected: Collected = collect(root, packages);
-    let collected_error: String = collected.error;
-    if (collected_error.len() > 0) {
-        let message: String = collected_error;
+    let message: String = collected.error;
+    if (message.len() > 0) {
+        collected.free();
         return Result<i32, String>.Err(message);
     }
-    let names: &Vec<String> = &collected.names;
-    let targets: &Vec<String> = &collected.targets;
-    let git_urls: &Vec<String> = &collected.git_urls;
-    let versions: &Vec<String> = &collected.versions;
-    let sources: &Vec<String> = &collected.sources;
 
-    let index: uint = 0;
-    while (index < names.len()) {
-        let git_url: String = git_urls.get(index);
-        if (git_url.len() == 0) {
-            let name: String = names.get(index);
-            let target: String = targets.get(index);
-            let link: String = package.join_path(packages, name);
-            print("安装 path 依赖 {}: link {}\n", name, target);
-            fs.remove_entry(link);
-            if (fs.symlink(target, link) != 0) {
-                // Windows 上普通用户建不了符号链接；path 依赖退回复制，
-                // 语义上仍是「把依赖装进 packages/」，只是不再跟随上游修改。
-                if (copy_tree(copy_source(packages, target), link) != 0) {
-                    return Result<i32, String>.Err(
-                        "cannot link or copy path dependency '" + name + "'");
-                }
-                print("（无法创建符号链接，已复制目录）\n");
-            }
-            print("已安装 path 依赖 {}\n", name);
+    let linked: Result<i32, String> = collected.link_path_dependencies(packages);
+    match (linked) {
+        Result.Ok(value) => {}
+        Result.Err(reason) => {
+            collected.free();
+            return Result<i32, String>.Err(reason);
         }
-        index = index + 1;
     }
 
-    let written: i64 = write_lock(root, names, versions, sources);
+    let written: i64 = collected.write_lock(root);
+    collected.free();
     if (written < 0) {
         return Result<i32, String>.Err("cannot write package.lock.toml");
     }

@@ -49,16 +49,6 @@ fn remove_tree(path: String): i32 {
     return fs.remove_entry(path);
 }
 
-// 是不是绝对路径。POSIX 看前缀 `/`；Windows 还要认盘符（`C:/x`、`C:\x`）。
-fn is_absolute(path: String): bool {
-    if (path.starts_with("/")) {
-        return true;
-    }
-    if (path.len() >= 3 && path.byte_at(1) == 58) {
-        return true;
-    }
-    return false;
-}
 
 // 放临时工作目录的地方。POSIX 用 /tmp，Windows 用 TEMP（通常是
 // C:\Users\<用户>\AppData\Local\Temp）—— 直接写 /tmp 在 Windows 上会被解释成
@@ -109,29 +99,97 @@ fn collect_cases(base: String): Vec<String> {
     return cases;
 }
 
-// 跑单个用例，返回它的输出和退出码。
-fn run_case(file: String, tap_path: String, tapm_path: String,
-            tests_root: String, module_path: String,
-            work_dir: String, std_path: String): Result<Output, String> {
-    let name: String = file.slice(0, file.len() - 3);
-    let work: String = work_dir + "/" + name;
-    fs.make_dir(work);
-
-    let command: Command = proc.new(tap_path);
-    command = proc.arg(command, "run");
-    command = proc.arg(command, tests_root + "/" + file);
-    command = proc.current_dir(command, work);
-    // tests/ 让用例能 import lib，src/ 让用例能直接导入被测包模块。
-    // 用例要跑 tapm，靠 TAPM 拿路径。
-    command = proc.env(command, "TAPM", tapm_path);
-    command = proc.env(command, "TAP_MODULE_PATH", module_path);
-    if (std_path.len() > 0) {
-        command = proc.env(command, "TAP_STD_PATH", std_path);
-    }
-    return proc.output(command);
+// 一次测试运行需要的全部路径。收进结构体，免得每个辅助函数都拖着七个参数走。
+struct Suite {
+    root: String,
+    tap: String,
+    tapm: String,
+    tests_root: String,
+    module_path: String,
+    work_dir: String,
+    std_path: String,
 }
 
-pub fn run(root: String): i32 {
+impl Suite {
+    // 跑单个用例，返回它的输出和退出码。
+    fn run_case(&self, file: String): Result<Output, String> {
+        let name: String = file.slice(0, file.len() - 3);
+        let work: String = self.work_dir + "/" + name;
+        fs.make_dir(work);
+
+        let command: Command = proc.new(self.tap);
+        command = proc.arg(command, "run");
+        command = proc.arg(command, self.tests_root + "/" + file);
+        command = proc.current_dir(command, work);
+        // tests/ 让用例能 import lib，src/ 让用例能直接导入被测包模块。
+        // 用例要跑 tapm，靠 TAPM 拿路径。
+        command = proc.env(command, "TAPM", self.tapm);
+        command = proc.env(command, "TAP_MODULE_PATH", self.module_path);
+        if (self.std_path.len() > 0) {
+            command = proc.env(command, "TAP_STD_PATH", self.std_path);
+        }
+        return proc.output(command);
+    }
+}
+
+// 跑完的统计：通过数、失败数、失败的用例名（最后一起打出来）。
+struct Report {
+    passed: i32,
+    failed: i32,
+    failed_names: Vec<String>,
+}
+
+fn empty_report(): Report {
+    return Report { passed: 0, failed: 0, failed_names: vec.new<String>() };
+}
+
+impl Report {
+    fn pass(&mut self, case_path: String) {
+        print("PASS {}\n", case_path);
+        self.passed = self.passed + 1;
+    }
+
+    // 用例自己报了失败：把它的两路输出原样摊开。
+    // 断言信息走 stdout（lib.tp 用 print），编译错误走 stderr。
+    fn fail(&mut self, case_path: String, stdout: String, stderr: String) {
+        print("FAIL {}\n", case_path);
+        print("{}", stdout);
+        print("{}", stderr);
+        self.failed = self.failed + 1;
+        self.failed_names.push(case_path);
+    }
+
+    // 用例根本没跑起来（进程起不来）。
+    fn fail_to_start(&mut self, case_path: String, reason: String) {
+        print("FAIL {}\n", case_path);
+        print("  启动失败: {}\n", reason);
+        self.failed = self.failed + 1;
+        self.failed_names.push(case_path);
+    }
+
+    // 打印汇总并给出退出码。
+    fn finish(self): i32 {
+        print("\n{} passed, {} failed\n", self.passed, self.failed);
+        let failed: i32 = self.failed;
+        let index: uint = 0;
+        if (failed > 0) {
+            print("失败的用例:");
+            while (index < self.failed_names.len()) {
+                print(" {}", self.failed_names.get(index));
+                index = index + 1;
+            }
+            print("\n");
+        }
+        vec.free(self.failed_names);
+        if (failed > 0) {
+            return 1;
+        }
+        return 0;
+    }
+}
+
+// 组装 Suite：路径、模块根、清单里的 [modules] 别名都在这里定下来。
+fn make_suite(root: String): Suite {
     // 用例在 <root>/tests/.work/<name>/ 里跑，所以路径必须是绝对的。
     // 产物名跟平台走：`tap build` 在 Windows 上给的是 build/tapm.exe。
     let executable_suffix: String = "";
@@ -140,7 +198,7 @@ pub fn run(root: String): i32 {
     }
     let tapm_path: String = setting(
         "TAPM", root + "/build/tapm" + executable_suffix);
-    if (!is_absolute(tapm_path)) {
+    if (!pkg.is_absolute(tapm_path)) {
         tapm_path = root + "/" + tapm_path;
     }
     let tap_path: String = setting("TAP", "tap");
@@ -161,13 +219,10 @@ pub fn run(root: String): i32 {
     };
     for (let i: i64 = 0; i < manifest.modules.len() as i64; i = i + 1) {
         let alias: ModuleAlias = manifest.modules.get(i as uint);
-        let target: String = alias.path;
-        if (!is_absolute(target)) {
-            target = root + "/" + target;
-        }
-        module_path = module_path + separator + alias.name + "=" + target;
+        module_path = module_path + separator + alias.name + "="
+            + alias.target(root);
     }
-    pkg.free_manifest(manifest);
+    manifest.free();
     let inherited_module_path: String = env.var("TAP_MODULE_PATH");
     if (inherited_module_path.len() > 0) {
         module_path = module_path + separator + inherited_module_path;
@@ -175,7 +230,19 @@ pub fn run(root: String): i32 {
     // 工作目录放在**包外**：用例要测「空目录下的行为」（比如 list 找不到 packages/），
     // 如果放在 <root>/tests/.work/ 里，tapm 的向上查找会找到 tapm 自己的包根，
     // 用例就测不出东西了。
-    let work_dir: String = scratch_dir();
+    return Suite {
+        root: root,
+        tap: tap_path,
+        tapm: tapm_path,
+        tests_root: tests_root,
+        module_path: module_path,
+        work_dir: scratch_dir(),
+        std_path: std_path,
+    };
+}
+
+pub fn run(root: String): i32 {
+    let suite: Suite = make_suite(root);
 
     let cases: Vec<String> = collect_cases(root);
     if (cases.len() == 0) {
@@ -185,12 +252,10 @@ pub fn run(root: String): i32 {
         return 2;
     }
 
-    remove_tree(work_dir);
-    fs.make_dir(work_dir);
+    remove_tree(suite.work_dir);
+    fs.make_dir(suite.work_dir);
 
-    let passed: i32 = 0;
-    let failed: i32 = 0;
-    let failed_names: Vec<String> = vec.new<String>();
+    let report: Report = empty_report();
     let filter: String = env.var("TEST_FILTER");
 
     for (let i: i64 = 0; i < cases.len() as i64; i = i + 1) {
@@ -202,43 +267,22 @@ pub fn run(root: String): i32 {
             continue;
         }
 
-        let result: Result<Output, String> =
-            run_case(file, tap_path, tapm_path, tests_root, module_path,
-                     work_dir, std_path);
+        let result: Result<Output, String> = suite.run_case(file);
         match (result) {
             Result.Ok(value) => {
                 if (value.status == 0) {
-                    print("PASS {}\n", case_path);
-                    passed = passed + 1;
+                    report.pass(case_path);
                 } else {
-                    print("FAIL {}\n", case_path);
-                    // 用例的断言信息走 stdout（lib.tp 用 print），
-                    // 编译错误走 stderr，两路都摊开。
-                    print("{}", value.stdout);
-                    print("{}", value.stderr);
-                    failed = failed + 1;
-                    failed_names.push(case_path);
+                    report.fail(case_path, value.stdout, value.stderr);
                 }
             }
             Result.Err(reason) => {
-                print("FAIL {}\n", case_path);
-                print("  启动失败: {}\n", reason);
-                failed = failed + 1;
-                failed_names.push(case_path);
+                report.fail_to_start(case_path, reason);
             }
         }
     }
 
-    remove_tree(work_dir);
-
-    print("\n{} passed, {} failed\n", passed, failed);
-    if (failed > 0) {
-        print("失败的用例:");
-        for (let i: i64 = 0; i < failed_names.len() as i64; i = i + 1) {
-            print(" {}", failed_names.get(i as uint));
-        }
-        print("\n");
-        return 1;
-    }
-    return 0;
+    remove_tree(suite.work_dir);
+    vec.free(cases);
+    return report.finish();
 }

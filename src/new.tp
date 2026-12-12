@@ -78,33 +78,52 @@ fn name_is_valid(name: String): bool {
     return true;
 }
 
-// 把四个文件写进 root。任何一个失败就返回 Err，此时目录里可能留下半成品。
-fn write_files(root: String, name: String): Result<i32, String> {
-    let manifest: String = package.join_path(root, "package.toml");
-    if (fs.write_text(manifest, package_toml(name)) < 0) {
-        return Result<i32, String>.Err("cannot write package.toml");
+// 要生成的骨架：目标目录 + 项目名。模板内容只依赖这两个值。
+struct Scaffold {
+    root: String,
+    name: String,
+}
+
+impl Scaffold {
+    // 把四个文件写进 root。任何一个失败就返回 Err，此时目录里可能留下半成品。
+    fn write_files(&self): Result<i32, String> {
+        let manifest: String = package.join_path(self.root, "package.toml");
+        if (fs.write_text(manifest, package_toml(self.name)) < 0) {
+            return Result<i32, String>.Err("cannot write package.toml");
+        }
+
+        let ignores: String = package.join_path(self.root, ".gitignore");
+        if (fs.write_text(ignores, gitignore()) < 0) {
+            return Result<i32, String>.Err("cannot write .gitignore");
+        }
+
+        let readme_path: String = package.join_path(self.root, "README.md");
+        if (fs.write_text(readme_path, readme(self.name)) < 0) {
+            return Result<i32, String>.Err("cannot write README.md");
+        }
+
+        let source: String = package.join_path(self.root, "src");
+        if (fs.make_dir(source) != 0) {
+            return Result<i32, String>.Err("cannot create the src directory");
+        }
+        let main_path: String = package.join_path(source, "main.tp");
+        if (fs.write_text(main_path, main_tp()) < 0) {
+            return Result<i32, String>.Err("cannot write src/main.tp");
+        }
+
+        return Result<i32, String>.Ok(0);
     }
 
-    let ignores: String = package.join_path(root, ".gitignore");
-    if (fs.write_text(ignores, gitignore()) < 0) {
-        return Result<i32, String>.Err("cannot write .gitignore");
+    // 建目录并落盘。已经存在就停手，绝不覆盖——宁可报错也不要冲掉别人的东西。
+    fn create(&self): Result<i32, String> {
+        if (fs.is_dir(self.root)) {
+            return Result<i32, String>.Err("directory already exists");
+        }
+        if (fs.make_dir(self.root) != 0) {
+            return Result<i32, String>.Err("cannot create the project directory");
+        }
+        return self.write_files();
     }
-
-    let readme_path: String = package.join_path(root, "README.md");
-    if (fs.write_text(readme_path, readme(name)) < 0) {
-        return Result<i32, String>.Err("cannot write README.md");
-    }
-
-    let source: String = package.join_path(root, "src");
-    if (fs.make_dir(source) != 0) {
-        return Result<i32, String>.Err("cannot create the src directory");
-    }
-    let main_path: String = package.join_path(source, "main.tp");
-    if (fs.write_text(main_path, main_tp()) < 0) {
-        return Result<i32, String>.Err("cannot write src/main.tp");
-    }
-
-    return Result<i32, String>.Ok(0);
 }
 
 // 在 parent 目录下建一个名为 name 的新项目。
@@ -113,15 +132,9 @@ pub fn new(parent: String, name: String): Result<i32, String> {
         return Result<i32, String>.Err(
             "invalid project name (no path separators or quotes)");
     }
-
-    let root: String = package.join_path(parent, name);
-    // 已经存在就停手，绝不覆盖——宁可报错也不要冲掉别人的东西。
-    if (fs.is_dir(root)) {
-        return Result<i32, String>.Err("directory already exists");
-    }
-    if (fs.make_dir(root) != 0) {
-        return Result<i32, String>.Err("cannot create the project directory");
-    }
-
-    return write_files(root, name);
+    let scaffold: Scaffold = Scaffold {
+        root: package.join_path(parent, name),
+        name: name,
+    };
+    return scaffold.create();
 }
