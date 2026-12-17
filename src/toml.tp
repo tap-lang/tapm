@@ -1,7 +1,8 @@
 // tap.toml / tap.lock.toml 用的 TOML 子集解析。
 //
 // 只覆盖清单需要的部分：`[段]`、`键 = "字符串"`、`键 = 整数`、`键 = { 内联表 }`、
-// `#` 注释。不处理数组、多行字符串、日期，也不处理字符串转义。
+// `键 = ["字符串", ...]`（字符串数组，展开成 `键.0` / `键.1`）、`#` 注释。
+// 不处理多行字符串、日期，也不处理字符串转义。
 //
 // 解析结果是**扁平的「点分键 → 值」两张并行表**：
 //
@@ -200,6 +201,32 @@ fn parse_inline_table(body: String): Vec<String> {
     return parts;
 }
 
+// 解析 `["a", "b"]` 的内容部分，返回脱引号后的字符串数组。
+// tap 没有泛型数组字面量，逗号分割 + 逐项脱引号就够清单用。
+fn parse_string_array(body: String): Vec<String> {
+    let parts: Vec<String> = vec.new();
+    let length: uint = body.len();
+    let index: uint = 0;
+    let start: uint = 0;
+    while (index <= length) {
+        let at_end: bool = index == length;
+        let is_comma: bool = !at_end && body.byte_at(index) == 44; // ','
+        if (at_end || is_comma) {
+            let piece: String = trim(body.slice(start, index));
+            if (piece.len() > 0) {
+                if (piece.len() >= 2 && piece.byte_at(0) == 34 &&
+                    piece.byte_at(piece.len() - 1) == 34) {
+                    piece = piece.slice(1, piece.len() - 1);
+                }
+                parts.push(piece);
+            }
+            start = index + 1;
+        }
+        index = index + 1;
+    }
+    return parts;
+}
+
 // 解析清单文本。格式不对时返回 Err（不静默跳过坏行）。
 pub fn parse(text: String): Result<Toml, String> {
     let document: Toml = Toml { keys: vec.new(), values: vec.new() };
@@ -262,6 +289,25 @@ pub fn parse(text: String): Result<Toml, String> {
         let prefix: String = "";
         if (section.len() > 0) {
             prefix = concat3(section, ".", "");
+        }
+
+        if (value.byte_at(0) == 91) { // '['
+            // 字符串数组：展开成 `前缀键.0` / `前缀键.1`，顺序即书写顺序。
+            // 清单里用它表示链接参数、搜索目录这类有序列表。
+            if (value.byte_at(value.len() - 1) != 93) { // ']'
+                return Result<Toml, String>.Err("malformed array value");
+            }
+            let inner: String = trim(value.slice(1, value.len() - 1));
+            let parts: Vec<String> = parse_string_array(inner);
+            let item: uint = 0;
+            while (item < parts.len()) {
+                let prefix_key: String = concat3(prefix, key, ".");
+                let full: String = concat3(prefix_key, format_index(item as i64), "");
+                document.push_entry(full, parts.get(item));
+                item = item + 1;
+            }
+            vec.free(parts);
+            continue;
         }
 
         if (value.byte_at(0) == 123) { // '{'

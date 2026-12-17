@@ -75,12 +75,16 @@ pub struct Manifest {
     entry: String,
     dependencies: Vec<Dependency>,
     modules: Vec<ModuleAlias>,
+    libraries: Vec<String>,      // [build] libraries 数组：-l 的库名（不含 -l）
+    library_dirs: Vec<String>,   // [build] library_dirs 数组：-L 的搜索目录（不含 -L）
 }
 
 impl Manifest {
     pub fn free(self): i32 {
         vec.free(self.dependencies);
-        return vec.free(self.modules);
+        vec.free(self.modules);
+        vec.free(self.libraries);
+        return vec.free(self.library_dirs);
     }
 }
 
@@ -171,6 +175,10 @@ pub fn load_manifest(root: String): Result<Manifest, String> {
     }
     vec.free(module_keys);
 
+    // 链接参数：`[build] libraries / library_dirs`，展开成 `build.libraries.0` 等。
+    let libraries: Vec<String> = read_string_array(&document, "build.libraries.");
+    let library_dirs: Vec<String> = read_string_array(&document, "build.library_dirs.");
+
     document.free();
 
     let dependencies: Vec<Dependency> = vec.new();
@@ -208,6 +216,8 @@ pub fn load_manifest(root: String): Result<Manifest, String> {
         entry: entry,
         dependencies: dependencies,
         modules: modules,
+        libraries: libraries,
+        library_dirs: library_dirs,
     });
 }
 
@@ -220,6 +230,8 @@ pub fn blank_manifest(): Manifest {
         entry: "",
         dependencies: vec.new(),
         modules: vec.new(),
+        libraries: vec.new(),
+        library_dirs: vec.new(),
     };
 }
 
@@ -245,6 +257,36 @@ pub fn find_byte(text: String, byte: u8): i64 {
         index = index + 1;
     }
     return -1;
+}
+
+// 读 document 里 `prefix.0` / `prefix.1` ... 形式的字符串数组。
+// TOML 解析时按下标顺序展开，这里按插入顺序收集即可；调用方负责 vec.free。
+fn read_string_array(document: &Toml, prefix: String): Vec<String> {
+    let keys: Vec<String> = document.keys_with_prefix(prefix);
+    let result: Vec<String> = vec.new();
+    let index: uint = 0;
+    while (index < keys.len()) {
+        let key: String = keys.get(index);
+        let suffix: String = key.slice(prefix.len(), key.len());
+        // 下标必须是纯数字，避免把 `libraries.foo` 这种误收进来。
+        if (suffix.len() > 0) {
+            let is_number: bool = true;
+            let byte_index: uint = 0;
+            while (byte_index < suffix.len()) {
+                let byte: u8 = suffix.byte_at(byte_index);
+                if (byte < 48 || byte > 57) {
+                    is_number = false;
+                }
+                byte_index = byte_index + 1;
+            }
+            if (is_number) {
+                result.push(document.get(key));
+            }
+        }
+        index = index + 1;
+    }
+    vec.free(keys);
+    return result;
 }
 
 // 字符串数组里有没有这个值。

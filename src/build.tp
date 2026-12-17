@@ -43,6 +43,21 @@ fn launch(root: String, manifest: &Manifest,
     return proc.status_inherit(command);
 }
 
+// 把清单里的链接库名和搜索目录追加到编译器参数末尾。
+// 每项拼成 `-l<名字>` / `-L<目录>`，与 cc 的惯例一致。
+fn append_link_arguments(arguments: &mut Vec<String>, manifest: &Manifest) {
+    let index: uint = 0;
+    while (index < manifest.libraries.len()) {
+        arguments.push("-l" + manifest.libraries.get(index));
+        index = index + 1;
+    }
+    let dir_index: uint = 0;
+    while (dir_index < manifest.library_dirs.len()) {
+        arguments.push("-L" + manifest.library_dirs.get(dir_index));
+        dir_index = dir_index + 1;
+    }
+}
+
 // 产物固定在 <包根>/build/<name>[.exe]。
 fn output_path(manifest: &Manifest): String {
     return "build/" + executable_name(manifest.name);
@@ -76,6 +91,9 @@ pub fn build(root: String): Result<i32, String> {
     arguments.push("-o");
     arguments.push(output_path(&manifest));
     arguments.push(manifest.entry);
+    // [build] libraries / library_dirs 转成 -l / -L，顺序照清单书写顺序。
+    // 库名必须在入口文件之后：链接器按出现顺序解析符号。
+    append_link_arguments(&mut arguments, &manifest);
     let result: Result<i32, String> = launch(root, &manifest, arguments);
     manifest.free();
     return result;
@@ -102,6 +120,7 @@ pub fn run(root: String, extra: &Vec<String>): Result<i32, String> {
     arguments.push("-o");
     arguments.push(output_path(&manifest));
     arguments.push(manifest.entry);
+    append_link_arguments(&mut arguments, &manifest);
     if (extra.len() > 0) {
         arguments.push("--");
         let index: uint = 0;

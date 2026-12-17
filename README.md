@@ -30,7 +30,15 @@ entry = "src/main.tp"
 [dependencies]
 bar = { path = "../bar" }
 foo = { git = "https://github.com/example/foo.git", rev = "v1.0.0" }
+
+# 可选：链接外部库，按书写顺序转成 -l / -L 传给编译器。
+[build]
+libraries = ["LLVM-23", "tapc_shim"]
+library_dirs = ["D:/dev/msys64/ucrt64/bin", "tools/shim"]
 ```
+
+`[build]` 的 `libraries` / `library_dirs` 是字符串数组，`build` / `run` 会依次追加
+`-l<名字>` / `-L<目录>`；库名要写在入口之后才能正确解析符号。不写这一段的包不受影响。
 
 `tapm install` 会把 `packages/bar` 做成指向 `../bar` 的**符号链接**（相对链接，
 本地改动实时生效），并把 Git 依赖 clone 到 `packages/foo`。`rev` 可省略；省略时使用

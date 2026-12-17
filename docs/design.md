@@ -73,9 +73,15 @@ shared = "../shared"           # 相对包根，也可以写绝对路径
 bar = { path = "../bar" }      # 本地路径依赖
 gitfoo = { git = "https://github.com/example/foo.git", rev = "v1.0.0" }
 foo = "1.0.0"                  # 精确版本，来自注册表（阶段 3）
+
+[build]                        # 可选：链接外部库
+libraries = ["LLVM-23"]        # -> -lLLVM-23
+library_dirs = ["D:/llvm/bin"] # -> -LD:/llvm/bin
 ```
 
 - `entry` 只在 `tapm build` / `run` / `check` 编译**当前包**时使用（由 tapm 读取后传给 tap 文件模式）。
+- `[build]` 的 `libraries` / `library_dirs` 是字符串数组，`build` / `run` 依次追加
+  `-l<名字>` / `-L<目录>`，顺序即书写顺序；`check` 只做编译期检查，不追加。
 - Git 依赖的 `rev` 可省略；支持 commit、tag 和 branch。省略时使用远端默认分支。
 - 相对 Git URL 以声明依赖的包目录为基准；安装 Git 依赖要求 `git` 在 `PATH` 中。
 - 依赖包自己的 `tap.toml` 里也可以写 `entry`，但作为依赖被导入时用不上。
