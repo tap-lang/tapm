@@ -17,7 +17,7 @@ fn main(): i32 {
 
     c = lib.run(c, env.var("TAPM"), &args, ".");
     c = lib.expect_exit(c, 0);
-    c = lib.expect_file(c, "demo/package.toml");
+    c = lib.expect_file(c, "demo/tap.toml");
 
     let written: i64 = fs.write_text("demo/keep-me.txt", "sentinel\n");
     c = lib.expect_contains(c, lib.read(c, "demo/keep-me.txt"), "sentinel");

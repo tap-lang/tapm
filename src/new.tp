@@ -6,7 +6,7 @@
 //
 // 生成的结构：
 //     <名字>/
-//     ├─ package.toml        name = "<名字>", entry = "src/main.tp"
+//     ├─ tap.toml        name = "<名字>", entry = "src/main.tp"
 //     ├─ .gitignore          build/ 和 packages/
 //     ├─ README.md
 //     └─ src/
@@ -29,7 +29,7 @@ fn concat(left: String, right: String): String {
     return text;
 }
 
-// package.toml 的内容，只有名字是变量。
+// tap.toml 的内容，只有名字是变量。
 fn package_toml(name: String): String {
     let builder: StringBuilder = sb.new();
     builder.append("[package]\nname = \"");
@@ -58,7 +58,7 @@ fn main_tp(): String {
 }
 
 // 项目名里不能出现路径分隔符或引号：前者会把文件写到目标目录之外，
-// 后者会破坏生成的 package.toml。`.` 和 `..` 也不是合法的项目名。
+// 后者会破坏生成的 tap.toml。`.` 和 `..` 也不是合法的项目名。
 fn name_is_valid(name: String): bool {
     if (name.len() == 0) {
         return false;
@@ -87,9 +87,9 @@ struct Scaffold {
 impl Scaffold {
     // 把四个文件写进 root。任何一个失败就返回 Err，此时目录里可能留下半成品。
     fn write_files(&self): Result<i32, String> {
-        let manifest: String = package.join_path(self.root, "package.toml");
+        let manifest: String = package.join_path(self.root, "tap.toml");
         if (fs.write_text(manifest, package_toml(self.name)) < 0) {
-            return Result<i32, String>.Err("cannot write package.toml");
+            return Result<i32, String>.Err("cannot write tap.toml");
         }
 
         let ignores: String = package.join_path(self.root, ".gitignore");

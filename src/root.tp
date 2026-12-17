@@ -1,4 +1,4 @@
-// 包根查找：从当前目录向上找含 package.toml 的那一层。
+// 包根查找：从当前目录向上找含 tap.toml 的那一层。
 //
 // 和 cargo 一样：`cd src && tapm test` 也能找到包根，不用非得在最外层。
 
@@ -12,7 +12,7 @@ extern fn getcwd(buffer: *u8, size: u64): *u8;
 //
 // **不能用 PWD**：那是 shell 维护的环境变量，chdir() 之后不会更新。tapm test 用
 // process 的 current_dir 把用例进程切到临时目录，子进程里的 PWD 却还是父进程的
-// 路径 —— 用它找包根会找到错的地方（实测：用例的 package.toml 写进了临时目录，
+// 路径 —— 用它找包根会找到错的地方（实测：用例的 tap.toml 写进了临时目录，
 // 但 tapm list 却按 PWD 去读了 tapm 自己的包根，列出了一堆不相干的依赖）。
 pub fn current_dir(): String {
     let buffer: [u8; 4096] = [0; 4096];
@@ -35,14 +35,14 @@ pub fn current_dir(): String {
     return text;
 }
 
-// 从当前目录向上找含 package.toml 的目录。找不到返回空串。
+// 从当前目录向上找含 tap.toml 的目录。找不到返回空串。
 pub fn find(): String {
     let current: String = current_dir();
     if (current.len() == 0) {
         return "";
     }
     while (true) {
-        if (fs.exists(current + "/package.toml")) {
+        if (fs.exists(current + "/tap.toml")) {
             return current;
         }
         if (current == "/") {
@@ -60,7 +60,7 @@ pub fn find(): String {
 
 // 本机路径分隔符。POSIX 只有 '/'，但 Windows 的 getcwd 给的是 `\` ——
 // 只认 '/' 的话，在子目录里跑 `tapm test` 会在这里返回空串，然后报
-// 「从当前目录向上找不到 package.toml」（包根下能跑，所以不容易发现）。
+// 「从当前目录向上找不到 tap.toml」（包根下能跑，所以不容易发现）。
 fn is_separator(ch: u8): bool {
     return ch == 47 || ch == 92;   // '/' 或 '\'
 }
@@ -76,7 +76,7 @@ fn parent_of(path: String): String {
             }
             let parent: String = path.slice(0, index - 1);
             // "E:/" 去掉分隔符只剩 "E:"，那已经是「当前盘的工作目录」这种相对语义，
-            // 拼上 "/package.toml" 会变成 "E:package.toml"。
+            // 拼上 "/tap.toml" 会变成 "E:tap.toml"。
             if (parent.len() == 2 && parent.byte_at(1) == 58) {   // ':'
                 return "";
             }

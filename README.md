@@ -5,19 +5,19 @@
 ## 它做什么
 
 - `tapm new <名字>` —— 按模板生成一个新项目的骨架
-- `tapm install` —— 读项目根目录的 `package.toml`，把依赖接进 `packages/`，并写一份
-  `package.lock.toml`
+- `tapm install` —— 读项目根目录的 `tap.toml`，把依赖接进 `packages/`，并写一份
+  `tap.lock.toml`
 
 项目布局约定：
 
 ```text
 myapp/
-├─ package.toml          name / version / entry
+├─ tap.toml          name / version / entry
 ├─ src/                  本包源码
 └─ packages/             依赖（tapm install 生成，不进版本控制）
 ```
 
-`package.toml`：
+`tap.toml`：
 
 ```toml
 [package]
@@ -69,7 +69,7 @@ tap run <tapm 仓库路径>/src/main.tp -- help
 
 ```text
 demo/
-├─ package.toml          name = "demo", entry = "src/main.tp"
+├─ tap.toml          name = "demo", entry = "src/main.tp"
 ├─ .gitignore            build/ 和 packages/
 ├─ README.md
 └─ src/main.tp
@@ -90,7 +90,7 @@ tap build && ./build/demo     # 或 tap run
 
 - **目标目录已存在就报错，绝不覆盖。** 宁可失败也不要冲掉别人的东西。
 - 项目名里不能有路径分隔符（`/`、`\`）或引号——前者会把文件写到目标目录之外，
-  后者会破坏生成的 `package.toml`。
+  后者会破坏生成的 `tap.toml`。
 
 **不做 `git init`**：tapm 的定位是「不调用任何外部命令，只操作文件系统」。
 
@@ -100,9 +100,9 @@ tap build && ./build/demo     # 或 tap run
 
 ```text
 tapm/
-├─ package.toml          name = "tapm", entry = "src/main.tp"
-├─ src/                  main.tp / toml.tp / package.tp / install.tp / new.tp
-└─ packages/             依赖（tapm 没有依赖，所以为空，不进版本控制）
+├─ tap.toml          name = "tapm", entry = "src/main.tp"
+├─ src/                  main.tp / toml.tp / package.tp / install.tp / new.tp / root.tp / test.tp
+└─ packages/             依赖（tapm install 生成，不进版本控制）
 ```
 
 所以在 tapm 自己的目录里可以直接用**包模式**（不带文件参数）：
@@ -112,6 +112,10 @@ cd <tapm 仓库路径>
 tap run -- help          # 等价于 tap run src/main.tp -- help
 tap build                # 产物在 build/tapm（Windows 上是 build/tapm.exe）
 ```
+
+> 清单文件名已经改成 `tap.toml`，但 tap 编译器目前仍只认 `package.toml`，包模式的
+> `tap build` / `tap run` 暂时会报找不到清单。编译器同步之前，可以直接用文件模式构建：
+> `tap -o build/tapm.exe src/main.tp`。
 
 因为它是个包，别人也能 `import tapm.toml` 这样按包边界导入它的模块。
 
@@ -124,6 +128,8 @@ tap build                # 产物在 build/tapm（Windows 上是 build/tapm.exe�
 | `src/package.tp` | 清单加载、路径拼接 |
 | `src/install.tp` | path/Git 依赖展开（平铺去重）+ 安装 + 锁文件 |
 | `src/new.tp` | `tapm new`：内嵌的 hello 模板 + 脚手架 |
+| `src/root.tp` | 从当前目录向上找 `tap.toml` 确定包根 |
+| `src/test.tp` | `tapm test` 运行器 |
 
 ## 设计要点
 
@@ -144,7 +150,7 @@ TAPM=/path/to/tapm tapm test     # 指定要测的二进制
 ```
 
 **在包根或任意子目录都能跑**：`install` / `list` / `test` 会从当前目录向上找
-`package.toml` 来确定包根（和 cargo 一样），所以 `cd src && tapm test` 也行。
+`tap.toml` 来确定包根（和 cargo 一样），所以 `cd src && tapm test` 也行。
 
 **运行器和用例都是 tap 写的**：
 
@@ -162,7 +168,7 @@ fn main(): i32 {
     args = args.push("demo");
     c = lib.run(c, env.var("TAPM"), args, ".");
     c = lib.expect_exit(c, 0);
-    c = lib.expect_file(c, "demo/package.toml");
+    c = lib.expect_file(c, "demo/tap.toml");
     return lib.finish(c);
 }
 ```
@@ -174,10 +180,10 @@ fn main(): i32 {
 **为什么不用 tap 自己的 `run-tests.sh`**：那套只比对 stdout/stderr/exit（用例内嵌期望），
 而 tapm 的命令会改文件系统——覆盖检查、生成物完整性、manifest 内容都得看文件。
 
-**子进程输出怎么拿**：用 [`process`](../process) 库（`fork` + `poll`），stdout/stderr
-直接拿到，不再重定向到 `out.txt`。`process` 是 tapm 的第一个外部依赖 ——
-`package.toml` 里声明 `process = { path = "../process" }`，`tapm install` 建符号链接。
-临时目录在 `tests/.work/`，跑完即删。
+**子进程输出怎么拿**：用标准库 `std.process`（`fork` + `poll`，Windows 上是
+`CreateProcessW` + 管道），stdout/stderr 直接拿到，不再重定向到
+`out.txt`。tapm 没有外部依赖了，`packages/` 为空。
+临时目录在系统临时目录下（POSIX 是 `/tmp/tapm-test`，Windows 是 `%TEMP%/tapm-test`），跑完即删。
 
 ## 文档
 
@@ -190,12 +196,13 @@ tap 编译器那一侧的包相关行为（模块解析顺序、包边界规则�
 ## 状态
 
 本地 path 依赖和 Git URL 依赖可用，均支持传递依赖和平铺去重。Git 依赖支持可选的
-`rev`（commit、tag 或 branch），锁文件记录实际检出的 commit。
+`rev`（commit、tag 或 branch），锁文件记录实际检出的 commit。`install` / `list` /
+`test` 会从当前目录向上找 `tap.toml` 确定包根；符号链接建不出来时已回退到复制
+目录树。子进程执行改用标准库 `std.process`，tapm 不再有外部依赖。
 
 还没做：
 
-- 锁文件的 `version` 字段是空的（读依赖版本的代码会段错误，见 `install.tp` 的 TODO）
+- 锁文件的 `version` 字段写的是空串——依赖清单里的 `version` 还没读进来
 - `add` / `remove` / `update` 命令
-- 非 path 依赖（注册表版本号）
-- 符号链接失败时回退到复制
-- `tapm` 需要从包根目录运行，不向上找
+- 非 path / Git 依赖（注册表版本号）
+- 锁文件目前只写不读，`install` 还没有按锁文件重建 `packages/`

@@ -1,6 +1,6 @@
 PREFIX ?= /usr/local
 
-# `tap build` 在包模式下把产物写到 <包根>/build/<包名>，Windows 上带 .exe。
+# 产物固定写到 build/tapm（Windows 上带 .exe）。
 EXE :=
 ifeq ($(OS),Windows_NT)
     EXE = .exe
@@ -10,8 +10,11 @@ TARGET = ./build/tapm$(EXE)
 
 all: $(TARGET)
 
+# 清单已改名为 tap.toml，编译器目前仍只认 package.toml；包模式的 `tap build`
+# 暂不可用，先用文件模式编译入口。等 tap 侧同步后再改回 `tap build`。
 $(TARGET):
-	tap build
+	mkdir -p build
+	tap -o $(TARGET) src/main.tp
 
 test: $(TARGET)
 	$(TARGET) test

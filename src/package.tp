@@ -1,8 +1,8 @@
-// 包清单（package.toml）和锁文件（package.lock.toml）的读写。
+// 包清单（tap.toml）和锁文件（tap.lock.toml）的读写。
 //
 // 布局约定见 docs/package.md：
 //     myapp/
-//     ├─ package.toml
+//     ├─ tap.toml
 //     ├─ src/
 //     └─ packages/        <- tapm install 把依赖接到这里
 import std.fs;
@@ -87,12 +87,12 @@ fn dependency_prefix(): String {
     return "dependencies.";
 }
 
-// 读一个目录下的清单。目录里没有 package.toml 时返回 Err。
+// 读一个目录下的清单。目录里没有 tap.toml 时返回 Err。
 pub fn load_manifest(root: String): Result<Manifest, String> {
-    let path: String = join_path(root, "package.toml");
+    let path: String = join_path(root, "tap.toml");
     let loaded: Result<String, String> = fs.read_text(path);
     if (is_err(loaded)) {
-        return Result<Manifest, String>.Err("no package.toml in this directory");
+        return Result<Manifest, String>.Err("no tap.toml in this directory");
     }
     let text: String = unwrap_or(loaded, "");
 
@@ -103,7 +103,7 @@ pub fn load_manifest(root: String): Result<Manifest, String> {
             document = value;
         }
         Result.Err(reason) => {
-            return Result<Manifest, String>.Err("cannot parse package.toml");
+            return Result<Manifest, String>.Err("cannot parse tap.toml");
         }
     }
 
@@ -112,11 +112,11 @@ pub fn load_manifest(root: String): Result<Manifest, String> {
     let entry: String = document.get("package.entry");
     if (name.len() == 0) {
         document.free();
-        return Result<Manifest, String>.Err("package.toml has no [package] name");
+        return Result<Manifest, String>.Err("tap.toml has no [package] name");
     }
     if (entry.len() == 0) {
         document.free();
-        return Result<Manifest, String>.Err("package.toml has no [package] entry");
+        return Result<Manifest, String>.Err("tap.toml has no [package] entry");
     }
 
     // 依赖名 = `dependencies.` 后面、下一个点之前的那一段。

@@ -15,11 +15,11 @@ fn main(): i32 {
     c = lib.expect_contains(c, c.stdout, "已创建项目 demo");
 
     c = lib.expect_dir(c, "demo");
-    c = lib.expect_file(c, "demo/package.toml");
+    c = lib.expect_file(c, "demo/tap.toml");
     c = lib.expect_file(c, "demo/src/main.tp");
     c = lib.expect_file(c, "demo/README.md");
 
-    c = lib.expect_contains(c, lib.read(c, "demo/package.toml"), "demo");
+    c = lib.expect_contains(c, lib.read(c, "demo/tap.toml"), "demo");
     c = lib.expect_contains(c, lib.read(c, "demo/src/main.tp"), "fn main");
     return lib.finish(c);
 }

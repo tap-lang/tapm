@@ -10,10 +10,10 @@ fn main(): i32 {
     let c: Case = lib.case();
     fs.make_dir("local");
     fs.make_dir("local/src");
-    let written: i64 = fs.write_text("local/package.toml",
+    let written: i64 = fs.write_text("local/tap.toml",
         "[package]\nname = \"local\"\nversion = \"1.0.0\"\nentry = \"src/lib.tp\"\n");
     written = fs.write_text("local/src/lib.tp", "pub fn value(): i32 { return 42; }\n");
-    written = fs.write_text("package.toml",
+    written = fs.write_text("tap.toml",
         "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/main.tp\"\n\n" +
         "[dependencies]\nlocal = { path = \"local\" }\n");
 
@@ -24,7 +24,7 @@ fn main(): i32 {
     c = lib.expect_contains(c, c.stdout, "安装 path 依赖 local: link ../local");
     c = lib.expect_contains(c, c.stdout, "已安装 path 依赖 local");
     c = lib.expect_dir(c, "packages/local");
-    c = lib.expect_contains(c, lib.read(c, "package.lock.toml"),
+    c = lib.expect_contains(c, lib.read(c, "tap.lock.toml"),
         "source = \"path+../local\"");
     return lib.finish(c);
 }

@@ -9,9 +9,9 @@ import std.vec.Vec;
 import package;
 import package.Dependency;
 import package.Manifest;
-import process.command as proc;
-import process.command.Command;
-import process.command.Output;
+import std.process as proc;
+import std.process.Command;
+import std.process.Output;
 
 // 链接位于根包的 packages/ 下。根包自己的相对 path 依赖可以保留相对链接；
 // 传递依赖的 path 则相对于其声明者解析，用绝对路径避免链接基准跑偏。
@@ -307,7 +307,7 @@ impl Collected {
                 self.versions.get(index), self.sources.get(index));
             index = index + 1;
         }
-        return fs.write_text(package.join_path(root, "package.lock.toml"), text);
+        return fs.write_text(package.join_path(root, "tap.lock.toml"), text);
     }
 
     pub fn free(self): i32 {
@@ -484,7 +484,7 @@ pub fn install(root: String): Result<i32, String> {
     let written: i64 = collected.write_lock(root);
     collected.free();
     if (written < 0) {
-        return Result<i32, String>.Err("cannot write package.lock.toml");
+        return Result<i32, String>.Err("cannot write tap.lock.toml");
     }
     return Result<i32, String>.Ok(0);
 }

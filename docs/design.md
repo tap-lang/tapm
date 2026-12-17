@@ -21,18 +21,18 @@ tap 包管理的规范。**状态：阶段 1 已实现，端到端可用。**
 
 ```
 myapp/
-├─ package.toml                 name = "myapp", entry = "src/main.tp"
+├─ tap.toml                 name = "myapp", entry = "src/main.tp"
 ├─ src/                         本包源码
 │   ├─ main.tp
 │   └─ util.tp
 ├─ packages/                    依赖（tapm 负责填充）
 │   ├─ foo/
-│   │   ├─ package.toml         name = "foo"
+│   │   ├─ tap.toml         name = "foo"
 │   │   └─ src/
 │   │       ├─ lib.tp                import foo.lib
 │   │       └─ internal/util.tp      import foo.internal.util
 │   └─ bar/
-│       ├─ package.toml         name = "bar"
+│       ├─ tap.toml         name = "bar"
 │       └─ src/
 └─ build/                       构建产物
 ```
@@ -56,13 +56,13 @@ build/
 **`packages/` 不进版本控制**——它是 `tapm install` 生成的。代价是换台机器必须重跑一次
 `tapm install`，所以**锁文件必须提交**，否则没法复现。
 
-## package.toml
+## tap.toml
 
 ```toml
 [package]
 name = "myapp"
 version = "0.1.0"
-entry = "src/main.tp"          # 相对 package.toml 所在目录
+entry = "src/main.tp"          # 相对 tap.toml 所在目录
 
 [modules]
 test = "tests"                 # import test.lib  ->  tests/lib.tp
@@ -77,7 +77,7 @@ foo = "1.0.0"                  # 精确版本，来自注册表（阶段 3）
 - `entry` 只在 `tap` 编译**当前包**时使用。
 - Git 依赖的 `rev` 可省略；支持 commit、tag 和 branch。省略时使用远端默认分支。
 - 相对 Git URL 以声明依赖的包目录为基准；安装 Git 依赖要求 `git` 在 `PATH` 中。
-- 依赖包自己的 `package.toml` 里也可以写 `entry`，但作为依赖被导入时用不上。
+- 依赖包自己的 `tap.toml` 里也可以写 `entry`，但作为依赖被导入时用不上。
 - **`packages/<name>/` 的目录名必须等于依赖清单里的 `name`**。这是和编译器之间的契约：
   编译器只按目录名解析，不读清单。由 `tapm` 保证。
 - 编译器读 `entry` 的方式（极简扫描的边界）见 tap 仓库的
@@ -101,7 +101,7 @@ import test.lib            =>   <包根>/tests/lib.tp
 范围：目前只有 `tapm test` 会自动带上清单里的别名。直接 `tap build` / `tap run`
 不经过 `tapm`，需要自己设 `TAP_MODULE_PATH`。
 
-## 锁文件：package.lock.toml
+## 锁文件：tap.lock.toml
 
 格式参考 Cargo.lock，**由 `tapm` 生成，不要手工编辑**：
 
@@ -138,7 +138,7 @@ source = "git+https://github.com/example/foo.git#0123456789abcdef"
 
 ```text
 tapm new <名字>        # 按模板生成一个新项目的骨架（当前目录下建 <名字>/）
-tapm install            # 读 package.toml，展开依赖，接进 packages/，写锁文件
+tapm install            # 读 tap.toml，展开依赖，接进 packages/，写锁文件
 tapm list               # 列出 packages/ 里已经接上的依赖
 tapm help
 ```
@@ -147,7 +147,7 @@ tapm help
 tapm 要编译成二进制装到 PATH，运行时不能依赖仓库布局，所以模板必须跟着二进制走。
 改了 `hello` 记得同步那个文件。
 
-生成 `package.toml` / `.gitignore` / `README.md` / `src/main.tp` 四个文件。两条约束：
+生成 `tap.toml` / `.gitignore` / `README.md` / `src/main.tp` 四个文件。两条约束：
 
 - **目标目录已存在就报错，绝不覆盖**
 - 项目名不能含路径分隔符或引号（前者会写到目标目录之外，后者会破坏 TOML）
@@ -177,7 +177,7 @@ tap run main.tp         # 文件模式：现有行为，不变
 
 **阶段 1：本地布局 + 解析规则** ✅ 已实现
 
-1. ✅ 包边界识别（`package.toml` → `src/`）
+1. ✅ 包边界识别（`tap.toml` → `src/`）
 2. ✅ 多目录 `TAP_MODULE_PATH`
 3. ✅ 隐式搜索根 `<包根>/packages`
 4. ✅ `[package] entry` 扫描 + `tap build` + `tap run` 包模式
@@ -198,7 +198,7 @@ tap run main.tp         # 文件模式：现有行为，不变
 
 ## 阶段 1 验收标准
 
-- `myapp/src/main.tp` 里 `import foo.lib`，`foo` 在 `packages/foo/`（含 `package.toml` +
+- `myapp/src/main.tp` 里 `import foo.lib`，`foo` 在 `packages/foo/`（含 `tap.toml` +
   `src/lib.tp`）→ `tap build` 与 `tap run` 都通过
 - `[dependencies] bar = { path = "../bar" }` → `tapm install` 处理后能 `import bar.x`
 - tap 的现有回归全绿，`std/*` 不受影响
@@ -214,16 +214,16 @@ tap run main.tp         # 文件模式：现有行为，不变
 | 依赖目录名 | `packages/` | `deps/`、`vendor/` |
 | 源码位置 | `src/` 下，清单在外层 | 源码直接放包根——那样零编译器改动，但目录会乱 |
 | import 名来源 | manifest 的 `name` | —— |
-| 名字怎么映射到目录 | **甲**：`tapm` 按 `name` 建目录，编译器按目录名解析 | 乙：编译器扫所有 `package.toml` 建名字表——等于给 C 编译器塞一个 TOML 解析器 |
+| 名字怎么映射到目录 | **甲**：`tapm` 按 `name` 建目录，编译器按目录名解析 | 乙：编译器扫所有 `tap.toml` 建名字表——等于给 C 编译器塞一个 TOML 解析器 |
 | path 依赖 | 符号链接接进 `packages/<name>/` | 复制（本地改动不生效）；让 `tapm` 生成 roots 文件给编译器读（多一层耦合） |
 | 包管理器用什么写 | tap | C（那就不用单独一个命令了）、shell（TOML 解析会很难受） |
 | 包管理器名字 | `tapm` | `tpm`（`TPM` 是 Trusted Platform Module 的通用缩写，搜索可发现性差） |
 | 版本约束 | 先只支持精确版本 | semver 范围——需要求解器，等有真实需求 |
-| 构建产物名 | `package.toml` 的 `name` | 入口文件基名 |
+| 构建产物名 | `tap.toml` 的 `name` | 入口文件基名 |
 | 编译器读清单 | 极简扫描 `entry` | 完整 TOML 解析（浪费）；约定固定入口（和声明式矛盾） |
 | `packages/` 进版本控制吗 | **不进**（gitignore） | 提交——但那是生成物，会让 diff 变脏 |
 | `TAP_STD_PATH` 支持多目录吗 | **不支持**，保持单目录 | 标准库天然只有一个根，多目录没意义；模块根才需要多目录 |
-| 锁文件名 | `package.lock.toml` | —— |
+| 锁文件名 | `tap.lock.toml` | —— |
 | 锁文件格式 | 参考 Cargo.lock（`[[package]]` 数组） | 自定义格式——没必要重新发明 |
 | `tapm` 源码位置 | **独立仓库**，和 tap 同级（`tap-lang/tapm/`） | 放在 tap 仓库里——但它是独立演进的工具，和编译器没有运行时耦合 |
 | 新项目的模板来源 | tap 仓库的 `hello` 包，**内容内嵌进二进制** | 运行时去读 `hello` 目录——tapm 装到 PATH 后不知道仓库在哪 |

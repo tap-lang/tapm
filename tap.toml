@@ -8,6 +8,3 @@ entry = "src/main.tp"
 [modules]
 test = "tests"
 
-[dependencies]
-# process = { path = "../process" }
-process = { git = "https://github.com/tap-lang/process.git", rev = "main" }

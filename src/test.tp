@@ -11,9 +11,9 @@ import std.sys as sys;
 import std.env as env;
 import std.vec as vec;
 import std.vec.Vec;
-import process.command as proc;
-import process.command.Command;
-import process.command.Output;
+import std.process as proc;
+import std.process.Command;
+import std.process.Output;
 import package as pkg;
 import package.Manifest;
 import package.ModuleAlias;
@@ -246,7 +246,7 @@ pub fn run(root: String): i32 {
 
     let cases: Vec<String> = collect_cases(root);
     if (cases.len() == 0) {
-        // 包根是靠向上找 package.toml 定的，所以走到这里说明包根有 manifest
+        // 包根是靠向上找 tap.toml 定的，所以走到这里说明包根有 manifest
         // 但 tests/ 下没有用例 —— 把找的是哪个目录打出来，方便排查。
         print("tapm test: {}/tests 里没有用例\n", root);
         return 2;
