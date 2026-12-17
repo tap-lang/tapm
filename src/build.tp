@@ -1,0 +1,136 @@
+// `tapm build` / `tapm run` / `tapm check`：包模式由 tapm 驱动。
+//
+// tap 编译器只编译单个入口文件，不读任何清单。读 tap.toml 拿 entry / name、
+// 把 [modules] 别名和 packages/ 下的依赖包翻译成 TAP_MODULE_PATH 条目，这些都由
+// tapm 完成，然后以文件模式调 tap。
+import std.env as env;
+import std.fs as fs;
+import std.sys as sys;
+import std.vec as vec;
+import std.vec.Vec;
+import std.process as proc;
+import std.process.Command;
+import package;
+import package.Manifest;
+
+// 编译器路径：TAP 环境变量优先，否则用 PATH 里的 tap。
+fn tap_program(): String {
+    let program: String = env.var("TAP");
+    if (program.len() == 0) {
+        program = "tap";
+    }
+    return program;
+}
+
+// Windows 上产物要带 .exe；tap 文件模式的 -o 不会自动补。
+fn executable_name(name: String): String {
+    if (sys.is_windows()) {
+        return name + ".exe";
+    }
+    return name;
+}
+
+// 在包根目录下以文件模式调用 tap，并带上 tapm 组装好的模块搜索根。
+fn launch(root: String, manifest: &Manifest,
+          arguments: Vec<String>): Result<i32, String> {
+    let command: Command = proc.new(tap_program());
+    command = proc.args(command, arguments);
+    command = proc.current_dir(command, root);
+    let module_path: String = package.module_path(root, manifest, "");
+    if (module_path.len() > 0) {
+        command = proc.env(command, "TAP_MODULE_PATH", module_path);
+    }
+    return proc.status_inherit(command);
+}
+
+// 产物固定在 <包根>/build/<name>[.exe]。
+fn output_path(manifest: &Manifest): String {
+    return "build/" + executable_name(manifest.name);
+}
+
+fn ensure_build_dir(root: String): i32 {
+    let build_dir: String = package.join_path(root, "build");
+    if (fs.is_dir(build_dir)) {
+        return 0;
+    }
+    return fs.make_dir(build_dir);
+}
+
+pub fn build(root: String): Result<i32, String> {
+    let loaded: Result<Manifest, String> = package.load_manifest(root);
+    let manifest: Manifest = package.blank_manifest();
+    match (loaded) {
+        Result.Ok(value) => {
+            manifest = value;
+        }
+        Result.Err(reason) => {
+            return Result<i32, String>.Err(reason);
+        }
+    }
+    if (ensure_build_dir(root) != 0) {
+        manifest.free();
+        return Result<i32, String>.Err("cannot create the build directory");
+    }
+
+    let arguments: Vec<String> = vec.new<String>();
+    arguments.push("-o");
+    arguments.push(output_path(&manifest));
+    arguments.push(manifest.entry);
+    let result: Result<i32, String> = launch(root, &manifest, arguments);
+    manifest.free();
+    return result;
+}
+
+pub fn run(root: String, extra: &Vec<String>): Result<i32, String> {
+    let loaded: Result<Manifest, String> = package.load_manifest(root);
+    let manifest: Manifest = package.blank_manifest();
+    match (loaded) {
+        Result.Ok(value) => {
+            manifest = value;
+        }
+        Result.Err(reason) => {
+            return Result<i32, String>.Err(reason);
+        }
+    }
+    if (ensure_build_dir(root) != 0) {
+        manifest.free();
+        return Result<i32, String>.Err("cannot create the build directory");
+    }
+
+    let arguments: Vec<String> = vec.new<String>();
+    arguments.push("run");
+    arguments.push("-o");
+    arguments.push(output_path(&manifest));
+    arguments.push(manifest.entry);
+    if (extra.len() > 0) {
+        arguments.push("--");
+        let index: uint = 0;
+        while (index < extra.len()) {
+            arguments.push(extra.get(index));
+            index = index + 1;
+        }
+    }
+    let result: Result<i32, String> = launch(root, &manifest, arguments);
+    manifest.free();
+    return result;
+}
+
+pub fn check(root: String): Result<i32, String> {
+    let loaded: Result<Manifest, String> = package.load_manifest(root);
+    let manifest: Manifest = package.blank_manifest();
+    match (loaded) {
+        Result.Ok(value) => {
+            manifest = value;
+        }
+        Result.Err(reason) => {
+            return Result<i32, String>.Err(reason);
+        }
+    }
+
+    let arguments: Vec<String> = vec.new<String>();
+    arguments.push("check");
+    arguments.push(manifest.entry);
+    let result: Result<i32, String> = launch(root, &manifest, arguments);
+    manifest.free();
+    return result;
+}

@@ -6,16 +6,16 @@ tap 包管理的规范。**状态：阶段 1 已实现，端到端可用。**
 
 | 命令 | 职责 | 用什么写 |
 |---|---|---|
-| `tap` | 编译器 + **构建**（`tap build` / `tap run`） | C |
-| `tapm` | **依赖管理 + 脚手架**（`new` / 填充 `packages/` / 维护锁文件） | tap |
+| `tap` | 纯编译器：单文件编译 + 模块解析（只认 `TAP_MODULE_PATH`，**不读任何清单**） | C |
+| `tapm` | **包模式驱动 + 依赖管理 + 脚手架**（`new` / `build` / `run` / `check` / 填充 `packages/` / 维护锁文件） | tap |
 
-这是 dune / opam 那套分工，不是 cargo 那套。**关键好处：`tap build` 完全独立于 `tapm`**——
-`tapm` 本身有 bug 也不影响用户构建自己的项目。代价是两者要共同遵守一套目录约定（下面）。
+**清单相关的活全部在 `tapm`**：读 `tap.toml` 拿 `entry` / `name`、把 `[modules]` 和
+`packages/<依赖>/src` 翻译成 `TAP_MODULE_PATH` 的 `name=path` 条目，再以文件模式调 `tap`。
+编译器不解析 TOML、不探测清单文件，只按环境变量里的搜索根解析模块。
 
-**`tapm` 不调用 `tap`**，只操作文件系统，所以两者没有运行时耦合。
-
-**唯一一处反向依赖：`tap new` 转发给 `tapm new`**（见「命令」一节）。这是个软依赖——
-只为可发现性（新人自然会敲 `tap new`），tapm 不在时给出明确提示，**构建路径完全不受影响**。
+**`tap` 不再转发任何包管理命令**：`tap new` 已删除（新建项目直接用 `tapm new`）；
+`tap` 自己也没有包模式（`tap build` / 不带文件的 `tap run`、`tap check` 都会报错并提示用 tapm）。
+两者完全解耦：tap 只编译显式源文件，清单、依赖、脚手架都在 tapm。
 
 ## 目录布局
 
@@ -44,7 +44,8 @@ myapp/
 - **远程依赖**：`tapm` 下载到 `packages/<name>/`
 - **path 依赖**：`tapm` **符号链接** `packages/<name>` → 清单里写的路径
 
-两种都是「按 `name` 命名目录」，编译器不需要知道区别，只按目录名解析。
+两种都是「按 `name` 命名目录」。tapm 把每个 `packages/<name>/src` 作为
+`TAP_MODULE_PATH` 的 `name=<路径>` 别名交给编译器，编译器不需要知道区别。
 
 ### 哪些进版本控制
 
@@ -74,14 +75,12 @@ gitfoo = { git = "https://github.com/example/foo.git", rev = "v1.0.0" }
 foo = "1.0.0"                  # 精确版本，来自注册表（阶段 3）
 ```
 
-- `entry` 只在 `tap` 编译**当前包**时使用。
+- `entry` 只在 `tapm build` / `run` / `check` 编译**当前包**时使用（由 tapm 读取后传给 tap 文件模式）。
 - Git 依赖的 `rev` 可省略；支持 commit、tag 和 branch。省略时使用远端默认分支。
 - 相对 Git URL 以声明依赖的包目录为基准；安装 Git 依赖要求 `git` 在 `PATH` 中。
 - 依赖包自己的 `tap.toml` 里也可以写 `entry`，但作为依赖被导入时用不上。
-- **`packages/<name>/` 的目录名必须等于依赖清单里的 `name`**。这是和编译器之间的契约：
-  编译器只按目录名解析，不读清单。由 `tapm` 保证。
-- 编译器读 `entry` 的方式（极简扫描的边界）见 tap 仓库的
-  [`docs/module.md`](https://github.com/tap-lang/tap/blob/main/docs/module.md) 的「包模式」一节。
+- **`packages/<name>/` 的目录名必须等于依赖清单里的 `name`**。tapm 按这个目录名生成
+  `TAP_MODULE_PATH` 别名，编译器只按别名根解析、不读清单。由 `tapm` 保证。
 
 ### [modules]：模块别名
 
@@ -98,8 +97,9 @@ import test.lib            =>   <包根>/tests/lib.tp
 之后调用写 `lib.case()`，不是 `test.lib.case()`。详见 tap 仓库
 [`docs/module.md`](https://github.com/tap-lang/tap/blob/main/docs/module.md) 的「根目录别名」。
 
-范围：目前只有 `tapm test` 会自动带上清单里的别名。直接 `tap build` / `tap run`
-不经过 `tapm`，需要自己设 `TAP_MODULE_PATH`。
+范围：`tapm test`、`tapm build`、`tapm run`、`tapm check` 都会自动带上清单里的别名、
+`<包根>/src` 和 `packages/` 下依赖包的源码根。直接调 `tap <文件>` 不经过 tapm，需要自己设
+`TAP_MODULE_PATH`。
 
 ## 锁文件：tap.lock.toml
 
@@ -140,6 +140,10 @@ source = "git+https://github.com/example/foo.git#0123456789abcdef"
 tapm new <名字>        # 按模板生成一个新项目的骨架（当前目录下建 <名字>/）
 tapm install            # 读 tap.toml，展开依赖，接进 packages/，写锁文件
 tapm list               # 列出 packages/ 里已经接上的依赖
+tapm build              # 读 tap.toml 编译当前包，产物在 build/<name>
+tapm run [-- 参数...]   # 编译并运行当前包
+tapm check              # 只做编译期检查，不产出
+tapm test               # 跑 tests/ 下的用例
 tapm help
 ```
 
@@ -152,35 +156,33 @@ tapm 要编译成二进制装到 PATH，运行时不能依赖仓库布局，所�
 - **目标目录已存在就报错，绝不覆盖**
 - 项目名不能含路径分隔符或引号（前者会写到目标目录之外，后者会破坏 TOML）
 
-**不做 `git init`**：tapm 的定位是「不调用任何外部命令，只操作文件系统」。
+**不做 `git init`**：`new` 只生成文件，不调用外部命令。
 
 还没做：`add` / `remove` / `update`。
 
-### `tap`（构建侧，详见 tap 仓库）
+### `tap`（纯编译器，详见 tap 仓库）
 
 ```text
-tap new demo           # 转发给 tapm new demo（模板只有一份，在 tapm 里）
-tap build               # 包模式：读 entry，编译到 ./build/<name>
-tap run                 # 包模式：编译完接着运行
-tap run main.tp         # 文件模式：现有行为，不变
+tap main.tp -o out     # 文件模式：编译指定源文件
+tap run main.tp        # 文件模式：编译并运行
+tap check main.tp      # 文件模式：只检查
 ```
 
-**`tap new` 只转发**：参数原样透传、退出码原样返回。tapm 的查找顺序是「编译器自己旁边
-（安装布局下两者都在 `<prefix>/bin`）→ `PATH`」，都找不到时报错并给出可照做的提示。
+**`tap new` 已删除**：新建项目直接用 `tapm new`。
 
-**无参数才走包模式**，给了文件就是文件级，用户不会困惑。
-
-包模式下的产物是**永久的构建产物**，`tap run` 跑完不会删掉它（`tap run -o <路径>` 同理）。
-只有没给 `-o` 的文件模式才走临时文件，跑完清理。
+**tap 不再有包模式**，也不读 `tap.toml` / 任何清单文件；`tap build` 和不带文件的
+`tap run` / `tap check` 会报错并提示改用 `tapm build` / `tapm run` / `tapm check`。
+包构建由 tapm 以文件模式驱动：产物固定在 `build/<name>`（Windows 加 `.exe`），
+`tapm run` 用 `tap run -o build/<name> <entry>`，跑完产物保留。
 
 ## 分阶段计划
 
 **阶段 1：本地布局 + 解析规则** ✅ 已实现
 
-1. ✅ 包边界识别（`tap.toml` → `src/`）
-2. ✅ 多目录 `TAP_MODULE_PATH`
-3. ✅ 隐式搜索根 `<包根>/packages`
-4. ✅ `[package] entry` 扫描 + `tap build` + `tap run` 包模式
+1. ✅ 多目录 `TAP_MODULE_PATH` 与根目录别名（`name=path`）
+2. ✅ `tapm` 读取 `entry` / `name` 并驱动 `build` / `run` / `check`
+3. ✅ `tapm` 把 `[modules]` 和 `packages/<name>/src` 翻译成模块别名（编译器不读清单）
+4. ✅ 已移除编译器侧的包边界探测与隐式 `packages/` 搜索根
 5. ✅ `tapm`：读清单、展开 path 依赖、按 `name` 建 `packages/<name>/`（符号链接）
 
 **阶段 2：版本与锁**
@@ -199,7 +201,7 @@ tap run main.tp         # 文件模式：现有行为，不变
 ## 阶段 1 验收标准
 
 - `myapp/src/main.tp` 里 `import foo.lib`，`foo` 在 `packages/foo/`（含 `tap.toml` +
-  `src/lib.tp`）→ `tap build` 与 `tap run` 都通过
+  `src/lib.tp`）→ `tapm build` / `tapm run` / `tapm check` 都通过
 - `[dependencies] bar = { path = "../bar" }` → `tapm install` 处理后能 `import bar.x`
 - tap 的现有回归全绿，`std/*` 不受影响
 
@@ -220,7 +222,7 @@ tap run main.tp         # 文件模式：现有行为，不变
 | 包管理器名字 | `tapm` | `tpm`（`TPM` 是 Trusted Platform Module 的通用缩写，搜索可发现性差） |
 | 版本约束 | 先只支持精确版本 | semver 范围——需要求解器，等有真实需求 |
 | 构建产物名 | `tap.toml` 的 `name` | 入口文件基名 |
-| 编译器读清单 | 极简扫描 `entry` | 完整 TOML 解析（浪费）；约定固定入口（和声明式矛盾） |
+| 编译器读清单 | **不读**；由 tapm 读 `tap.toml` 并把所有路径翻成 `TAP_MODULE_PATH` | 编译器极简扫描 `entry` / 探测 `package.toml`——清单解析属于包管理器 |
 | `packages/` 进版本控制吗 | **不进**（gitignore） | 提交——但那是生成物，会让 diff 变脏 |
 | `TAP_STD_PATH` 支持多目录吗 | **不支持**，保持单目录 | 标准库天然只有一个根，多目录没意义；模块根才需要多目录 |
 | 锁文件名 | `tap.lock.toml` | —— |
@@ -229,7 +231,7 @@ tap run main.tp         # 文件模式：现有行为，不变
 | 新项目的模板来源 | tap 仓库的 `hello` 包，**内容内嵌进二进制** | 运行时去读 `hello` 目录——tapm 装到 PATH 后不知道仓库在哪 |
 | 目标目录已存在 | **报错，绝不覆盖** | 直接写进去——可能冲掉别人的文件 |
 | `new` 要不要 `git init` | **不要** | 调用外部命令，破坏「tapm 只操作文件系统」的定位 |
-| `tap new` 怎么实现 | **转发给 `tapm new`**（软依赖） | 在 C 里重写一遍模板——两份模板必然漂移；只提示用户去跑 `tapm`——没有意义 |
+| `tap new` 怎么实现 | **已删除**：`new` 只由 `tapm new` 提供，tap 不再转发包管理命令 | 编译器转发给 `tapm new`（曾短暂实施后移除，让 tap 只做纯编译器） |
 
 **另外否掉的一个方案**：把编译器改名 `tapc`、包管理器叫 `tap`（对应 go / cargo 那套）。
 技术上可行，但迁移成本约 35 处引用 / 13 个文件，而收益只是「主入口拿短名字」——

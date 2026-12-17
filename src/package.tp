@@ -6,6 +6,8 @@
 //     ├─ src/
 //     └─ packages/        <- tapm install 把依赖接到这里
 import std.fs;
+import std.env;
+import std.sys;
 import std.string_builder as sb;
 import std.string_builder.StringBuilder;
 import std.vec;
@@ -281,4 +283,57 @@ pub fn lock_entry(name: String, version: String, source: String): String {
     let text: String = builder.to_string();
     builder.free();
     return text;
+}
+
+// 拼一段模块搜索根：已有内容就追加分隔符。
+fn append_module_root(path: String, separator: String, entry: String): String {
+    if (path.len() == 0) {
+        return entry;
+    }
+    return path + separator + entry;
+}
+
+// 组装 TAP_MODULE_PATH。编译器不读任何清单，包相关的路径全由 tapm 翻译：
+//   extra（测试用例用，可空）→ <包根>/src → [modules] 别名
+//   → packages/<依赖>/src（每个已安装依赖的源码根，作为 name=path 别名）
+//   → 调用者原有的 TAP_MODULE_PATH。
+pub fn module_path(root: String, manifest: &Manifest, extra: String): String {
+    let separator: String = ":";
+    if (sys.is_windows()) {
+        separator = ";";
+    }
+    let path: String = extra;
+    path = append_module_root(path, separator, join_path(root, "src"));
+
+    let index: uint = 0;
+    while (index < manifest.modules.len()) {
+        let alias: ModuleAlias = manifest.modules.get(index);
+        path = append_module_root(path, separator,
+            alias.name + "=" + alias.target(root));
+        index = index + 1;
+    }
+
+    let packages: String = join_path(root, "packages");
+    let listing: Result<Vec<String>, String> = fs.read_dir(packages);
+    let entries: Vec<String> = match (listing) {
+        Result.Ok(value) => value,
+        Result.Err(reason) => vec.new<String>(),
+    };
+    let item: uint = 0;
+    while (item < entries.len()) {
+        let name: String = entries.get(item);
+        let dependency_root: String = join_path(packages, name);
+        if (fs.exists(join_path(dependency_root, "tap.toml"))) {
+            path = append_module_root(path, separator,
+                name + "=" + join_path(dependency_root, "src"));
+        }
+        item = item + 1;
+    }
+    vec.free(entries);
+
+    let inherited: String = env.var("TAP_MODULE_PATH");
+    if (inherited.len() > 0) {
+        path = append_module_root(path, separator, inherited);
+    }
+    return path;
 }

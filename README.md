@@ -7,6 +7,8 @@
 - `tapm new <名字>` —— 按模板生成一个新项目的骨架
 - `tapm install` —— 读项目根目录的 `tap.toml`，把依赖接进 `packages/`，并写一份
   `tap.lock.toml`
+- `tapm build` / `tapm run` / `tapm check` —— 读 `tap.toml` 拿入口和包名、把依赖包
+  映射成模块搜索根，再调用 tap 的文件模式编译/运行/检查（编译器本身不读清单）
 
 项目布局约定：
 
@@ -32,8 +34,9 @@ foo = { git = "https://github.com/example/foo.git", rev = "v1.0.0" }
 
 `tapm install` 会把 `packages/bar` 做成指向 `../bar` 的**符号链接**（相对链接，
 本地改动实时生效），并把 Git 依赖 clone 到 `packages/foo`。`rev` 可省略；省略时使用
-远端默认分支的最新 commit。之后 `tap build` 就能通过 `import bar.lib` / `import foo.lib`
-找到它们。安装 Git 依赖要求 `git` 在 `PATH` 中。
+远端默认分支的最新 commit。之后 `tapm build` / `tapm run` / `tapm check` 会把
+`packages/<name>/src` 作为 `TAP_MODULE_PATH` 的 `name=path` 别名传给编译器，源码里就能
+通过 `import bar.lib` / `import foo.lib` 找到它们。安装 Git 依赖要求 `git` 在 `PATH` 中。
 
 安装时会显示每个依赖的名字和当前阶段，例如：
 
@@ -57,6 +60,9 @@ foo = { git = "https://github.com/example/foo.git", rev = "v1.0.0" }
 tap run <tapm 仓库路径>/src/main.tp -- new demo    # 新建项目 demo/
 cd demo
 tap run <tapm 仓库路径>/src/main.tp -- install      # 装依赖（在项目根目录）
+tap run <tapm 仓库路径>/src/main.tp -- build        # 编译，产物在 build/demo
+tap run <tapm 仓库路径>/src/main.tp -- run          # 编译并运行
+tap run <tapm 仓库路径>/src/main.tp -- check        # 只做编译期检查
 tap run <tapm 仓库路径>/src/main.tp -- list         # 列出已接上的依赖
 tap run <tapm 仓库路径>/src/main.tp -- help
 ```
@@ -79,12 +85,11 @@ demo/
 
 ```bash
 cd demo
-tap build && ./build/demo     # 或 tap run
+tapm build && ./build/demo     # 或 tapm run
 ```
 
-**`tap new demo` 是它的转发**——参数和退出码原样透传，两者完全等价。编译器按「自己旁边 →
-`PATH`」找 tapm，找不到就明确报错。这条只是为了让新人不用先知道有 tapm 这回事；
-**构建路径不依赖 tapm**。
+`new` 只由 tapm 提供（`tap new` 转发已移除）。构建走 `tapm build` / `tapm run`；
+tap 编译器只接受显式源文件，不读清单，也不转发包管理命令。
 
 两条约束：
 
@@ -92,7 +97,7 @@ tap build && ./build/demo     # 或 tap run
 - 项目名里不能有路径分隔符（`/`、`\`）或引号——前者会把文件写到目标目录之外，
   后者会破坏生成的 `tap.toml`。
 
-**不做 `git init`**：tapm 的定位是「不调用任何外部命令，只操作文件系统」。
+**不做 `git init`**：`new` 只操作文件系统，不调用外部命令。
 
 ## tapm 自己也是一个 tap 包
 
@@ -101,23 +106,20 @@ tap build && ./build/demo     # 或 tap run
 ```text
 tapm/
 ├─ tap.toml          name = "tapm", entry = "src/main.tp"
-├─ src/                  main.tp / toml.tp / package.tp / install.tp / new.tp / root.tp / test.tp
+├─ src/                  main.tp / toml.tp / package.tp / install.tp / new.tp / build.tp / root.tp / test.tp
 └─ packages/             依赖（tapm install 生成，不进版本控制）
 ```
 
-所以在 tapm 自己的目录里可以直接用**包模式**（不带文件参数）：
+所以在 tapm 自己的目录里可以直接用包命令（会读同目录的 `tap.toml`）：
 
 ```bash
 cd <tapm 仓库路径>
-tap run -- help          # 等价于 tap run src/main.tp -- help
-tap build                # 产物在 build/tapm（Windows 上是 build/tapm.exe）
+tapm run -- help               # 编译并运行当前包，`--` 后的参数传给程序
+tapm build                     # 产物在 build/tapm（Windows 上是 build/tapm.exe）
+tapm check                     # 只检查，不产出
 ```
 
-> 清单文件名已经改成 `tap.toml`，但 tap 编译器目前仍只认 `package.toml`，包模式的
-> `tap build` / `tap run` 暂时会报找不到清单。编译器同步之前，可以直接用文件模式构建：
-> `tap -o build/tapm.exe src/main.tp`。
-
-因为它是个包，别人也能 `import tapm.toml` 这样按包边界导入它的模块。
+因为它是个包，别人安装后也能把 `tapm` 作为依赖导入它的模块（tapm 会把依赖的 `src/` 作为模块根）。
 
 ## 源码
 
@@ -128,6 +130,7 @@ tap build                # 产物在 build/tapm（Windows 上是 build/tapm.exe�
 | `src/package.tp` | 清单加载、路径拼接 |
 | `src/install.tp` | path/Git 依赖展开（平铺去重）+ 安装 + 锁文件 |
 | `src/new.tp` | `tapm new`：内嵌的 hello 模板 + 脚手架 |
+| `src/build.tp` | `tapm build` / `run` / `check`：读清单、调 tap 文件模式 |
 | `src/root.tp` | 从当前目录向上找 `tap.toml` 确定包根 |
 | `src/test.tp` | `tapm test` 运行器 |
 
@@ -135,8 +138,9 @@ tap build                # 产物在 build/tapm（Windows 上是 build/tapm.exe�
 
 - **依赖平铺**，不嵌套。tap 没有 ABI、没有 `dyn`，同一个包不需要多版本共存，
   所以平铺是安全的。
-- **`packages/<名字>` 的目录名必须等于清单里的 `name`**。这是和编译器之间的契约：
-  编译器只按目录名解析，不读清单。
+- **`packages/<名字>` 的目录名必须等于清单里的 `name`**。编译器不读任何清单文件；
+  tapm 按这个目录名把 `packages/<名字>/src` 拼成 `TAP_MODULE_PATH` 的 `名字=path` 别名
+  交给编译器，`import 名字.模块` 就解析到对应的 `src/模块.tp`。
 - **符号链接优先**（本地改动实时生效）。Windows 上创建符号链接需要管理员权限或
   开启开发者模式；建不出来时退回复制目录树，`install` 会打印一行提示 —— 复制出来的是
   快照，改动上游不会自动反映。
@@ -149,8 +153,8 @@ TEST_FILTER=new tapm test        # 只跑名字含 new 的用例
 TAPM=/path/to/tapm tapm test     # 指定要测的二进制
 ```
 
-**在包根或任意子目录都能跑**：`install` / `list` / `test` 会从当前目录向上找
-`tap.toml` 来确定包根（和 cargo 一样），所以 `cd src && tapm test` 也行。
+**在包根或任意子目录都能跑**：`install` / `list` / `build` / `run` / `check` / `test`
+会从当前目录向上找 `tap.toml` 来确定包根（和 cargo 一样），所以 `cd src && tapm test` 也行。
 
 **运行器和用例都是 tap 写的**：
 
@@ -190,15 +194,16 @@ fn main(): i32 {
 - [docs/design.md](docs/design.md) —— 完整的包管理设计规范：目录布局、清单格式、
   锁文件、分阶段计划、**设计决定记录（含被否方案和理由）**、已知限制、还没做的事。
 
-tap 编译器那一侧的包相关行为（模块解析顺序、包边界规则、`entry` 读取、`tap build` /
-`tap run` 包模式）记在 tap 仓库的 `docs/module.md`。
+tap 编译器只负责模块解析和单文件编译，不读清单；模块搜索顺序、别名规则记在 tap 仓库的
+`docs/module.md`。
 
 ## 状态
 
 本地 path 依赖和 Git URL 依赖可用，均支持传递依赖和平铺去重。Git 依赖支持可选的
 `rev`（commit、tag 或 branch），锁文件记录实际检出的 commit。`install` / `list` /
-`test` 会从当前目录向上找 `tap.toml` 确定包根；符号链接建不出来时已回退到复制
-目录树。子进程执行改用标准库 `std.process`，tapm 不再有外部依赖。
+`build` / `run` / `check` / `test` 会从当前目录向上找 `tap.toml` 确定包根；符号链接建不出来时已回退到复制
+目录树。包构建由 `tapm build` / `tapm run` / `tapm check` 驱动，tap 编译器只做文件模式，
+不读任何清单。子进程执行使用标准库 `std.process`，tapm 不再有外部依赖。
 
 还没做：
 

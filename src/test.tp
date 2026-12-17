@@ -16,7 +16,6 @@ import std.process.Command;
 import std.process.Output;
 import package as pkg;
 import package.Manifest;
-import package.ModuleAlias;
 
 // 从环境变量取值，空则用默认。
 fn setting(name: String, fallback: String): String {
@@ -64,15 +63,6 @@ fn scratch_dir(): String {
         }
     }
     return "/tmp/tapm-test";
-}
-
-// TAP_MODULE_PATH 是**一个字符串**里的多个根：POSIX 用冒号，Windows 用分号
-// （和 PATH 一样，因为冒号在 Windows 路径里是盘符分隔符）。
-fn module_separator(): String {
-    if (sys.is_windows()) {
-        return ";";
-    }
-    return ":";
 }
 
 // 收集 tests/ 下的 .tp 文件名。lib.tp 是断言库，不是独立用例。
@@ -204,29 +194,15 @@ fn make_suite(root: String): Suite {
     let tap_path: String = setting("TAP", "tap");
     let std_path: String = env.var("TAP_STD_PATH");
     let tests_root: String = root + "/tests";
-    // 编译器支持用平台分隔符列出多个 TAP_MODULE_PATH 根。测试辅助模块放在 tests/，
-    // 被测包模块放在 src/；调用者额外提供的模块根继续保留在末尾。
-    let separator: String = module_separator();
-    let module_path: String = tests_root + separator + root + "/src";
-    // 清单里的 [modules] 别名，翻成 TAP_MODULE_PATH 的 `name=path` 条目 ——
-    // 编译器不解析 TOML，这一步由 tapm 完成。路径相对包根，绝对路径原样用。
-    // 别名只做路径前缀映射，名称空间仍是最后一段：`import test.lib` 之后调用
-    // 照旧写 lib.case()，不是 test.lib.case()。
+    // 模块搜索根统一由 package.module_path 组装：tests/ 在最前（用例 import lib），
+    // 然后是 <包根>/src、[modules] 别名、packages/ 下依赖包的源码根，最后是继承的。
     let manifest_result: Result<Manifest, String> = pkg.load_manifest(root);
     let manifest: Manifest = match (manifest_result) {
         Result.Ok(value) => value,
         Result.Err(reason) => pkg.blank_manifest(),
     };
-    for (let i: i64 = 0; i < manifest.modules.len() as i64; i = i + 1) {
-        let alias: ModuleAlias = manifest.modules.get(i as uint);
-        module_path = module_path + separator + alias.name + "="
-            + alias.target(root);
-    }
+    let module_path: String = pkg.module_path(root, &manifest, tests_root);
     manifest.free();
-    let inherited_module_path: String = env.var("TAP_MODULE_PATH");
-    if (inherited_module_path.len() > 0) {
-        module_path = module_path + separator + inherited_module_path;
-    }
     // 工作目录放在**包外**：用例要测「空目录下的行为」（比如 list 找不到 packages/），
     // 如果放在 <root>/tests/.work/ 里，tapm 的向上查找会找到 tapm 自己的包根，
     // 用例就测不出东西了。

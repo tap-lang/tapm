@@ -10,8 +10,7 @@ TARGET = ./build/tapm$(EXE)
 
 all: $(TARGET)
 
-# 清单已改名为 tap.toml，编译器目前仍只认 package.toml；包模式的 `tap build`
-# 暂不可用，先用文件模式编译入口。等 tap 侧同步后再改回 `tap build`。
+# tap 编译器只接受显式源文件（包模式由 tapm 驱动），这里用文件模式编译入口。
 $(TARGET):
 	mkdir -p build
 	tap -o $(TARGET) src/main.tp
